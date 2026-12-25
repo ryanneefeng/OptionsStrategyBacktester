@@ -1,0 +1,242 @@
+{
+  "coverage": {
+    "end": "2025-08-29",
+    "expected_sessions": 5198,
+    "extra_curves": [
+      "2012-10-29",
+      "2012-10-30"
+    ],
+    "missing_curves": [
+      "2004-10-11",
+      "2004-11-11",
+      "2007-11-12"
+    ],
+    "missing_options": [
+      "2005-01-03",
+      "2005-01-04",
+      "2005-01-05",
+      "2005-01-06",
+      "2005-01-07"
+    ],
+    "missing_spot": [],
+    "options_without_same_day_curve": [
+      "2007-11-12"
+    ],
+    "options_without_spot": [],
+    "start": "2005-01-01",
+    "unexpected_options": [],
+    "unexpected_spot": []
+  },
+  "curves": {
+    "dates": 5449,
+    "duplicates": 0,
+    "excluded": 0,
+    "first_date": "2004-01-02",
+    "last_date": "2025-08-29",
+    "max_days": 3669,
+    "min_days": 1,
+    "other_secid": 0,
+    "rows": 215672
+  },
+  "dividends": {
+    "cancelled": 2,
+    "duplicates": 0,
+    "excluded": 3,
+    "first_date": "2004-03-23",
+    "last_date": "2025-06-20",
+    "missing_declare": 2,
+    "nonpositive_active": 1,
+    "other_secid": 0,
+    "placeholder_declare": 3,
+    "placeholder_ex": 2,
+    "placeholder_payment": 1,
+    "rows": 87,
+    "special": 1,
+    "unavailable": 0
+  },
+  "duckdb": "2.0.1",
+  "exchange_calendars": "4.13.4",
+  "headers": {
+    "curves": "date days rate",
+    "dividends": "secid record_date cusip ticker sic index_flag exchange_d class issue_type industry_group seq_num ex_date amount adj_factor declare_date payment_date link_secid distr_type frequency currency approx_flag cancel_flag liquid_flag",
+    "options": "secid date symbol symbol_flag exdate last_date cp_flag strike_price best_bid best_offer volume open_interest impl_volatility delta gamma vega theta optionid cfadj am_settlement contract_size ss_flag forward_price expiry_indicator root suffix cusip ticker sic index_flag exchange_d class issue_type industry_group issuer div_convention exercise_style am_set_flag",
+    "underlying": "secid date cusip ticker sic index_flag exchange_d class issue_type industry_group low high open close volume return cfadj shrout cfret"
+  },
+  "options": {
+    "by_year": {
+      "2005": 95688,
+      "2006": 109991,
+      "2007": 148439,
+      "2008": 216988,
+      "2009": 229764,
+      "2010": 201304,
+      "2011": 216821,
+      "2012": 246030,
+      "2013": 560861,
+      "2014": 710077,
+      "2015": 489352,
+      "2016": 571507,
+      "2017": 590090,
+      "2018": 839994,
+      "2019": 844176,
+      "2020": 1230014,
+      "2021": 1346289,
+      "2022": 1360248,
+      "2023": 1122880,
+      "2024": 1185606,
+      "2025": 879337
+    },
+    "crossed": 1978,
+    "dates": 5193,
+    "duplicates": 0,
+    "first_date": "2005-01-10",
+    "invalid_iv": 0,
+    "invalid_sides": 0,
+    "iv_above_three": 407,
+    "iv_without_delta": 4,
+    "last_date": "2025-08-29",
+    "locked_quotes": 28149,
+    "missing_iv": 2753204,
+    "missing_last_trade": 2625554,
+    "missing_open_interest": 0,
+    "missing_volume": 0,
+    "multipliers": {
+      "-99": 361,
+      "10": 407275,
+      "100": 12572618,
+      "1000": 215202
+    },
+    "nonstandard": 622838,
+    "other_secid": 0,
+    "rows": 13195456,
+    "same_day_expiry": 475418,
+    "usable_quotes": 11083012,
+    "usable_with_iv": 9194859,
+    "zero_bid": 1711834
+  },
+  "schemas": {
+    "curves": {
+      "date": "DATE",
+      "days": "INTEGER",
+      "rate_decimal": "DOUBLE",
+      "rate_pct": "DOUBLE"
+    },
+    "dividends": {
+      "amount": "DOUBLE",
+      "currency": "VARCHAR",
+      "declare_date": "DATE",
+      "distr_type": "VARCHAR",
+      "ex_date": "DATE",
+      "payment_date": "DATE",
+      "realized_on": "DATE",
+      "record_date": "DATE",
+      "secid": "INTEGER",
+      "seq_num": "INTEGER"
+    },
+    "options": {
+      "am_settlement": "VARCHAR",
+      "best_bid": "DOUBLE",
+      "best_offer": "DOUBLE",
+      "cfadj": "DOUBLE",
+      "contract_size": "INTEGER",
+      "cp_flag": "VARCHAR",
+      "crossed": "BOOLEAN",
+      "date": "DATE",
+      "delta": "DOUBLE",
+      "dte": "BIGINT",
+      "exdate": "DATE",
+      "exercise_style": "VARCHAR",
+      "expiry_indicator": "VARCHAR",
+      "forward_price": "DOUBLE",
+      "gamma": "DOUBLE",
+      "iv": "DOUBLE",
+      "iv_invalid": "BOOLEAN",
+      "iv_missing": "BOOLEAN",
+      "last_date": "DATE",
+      "mid": "DOUBLE",
+      "open_interest": "BIGINT",
+      "optionid": "BIGINT",
+      "secid": "INTEGER",
+      "ss_flag": "VARCHAR",
+      "standard_contract": "BOOLEAN",
+      "strike": "DOUBLE",
+      "strike_price": "INTEGER",
+      "symbol": "VARCHAR",
+      "theta": "DOUBLE",
+      "usable_quote": "BOOLEAN",
+      "valid_sides": "BOOLEAN",
+      "vega": "DOUBLE",
+      "volume": "BIGINT",
+      "zero_bid": "BOOLEAN"
+    },
+    "underlying": {
+      "cfadj": "DOUBLE",
+      "cfret": "DOUBLE",
+      "close": "DOUBLE",
+      "daily_return": "DOUBLE",
+      "date": "DATE",
+      "high": "DOUBLE",
+      "low": "DOUBLE",
+      "ohlc_ok": "BOOLEAN",
+      "open": "DOUBLE",
+      "secid": "INTEGER",
+      "volume": "BIGINT"
+    }
+  },
+  "secid": 109820,
+  "source": "OptionMetrics IvyDB US via Cornell WRDS",
+  "sources": {
+    "distributions.csv.gz": {
+      "bytes": 1783,
+      "first_date": "2004-03-23",
+      "last_date": "2025-06-20",
+      "rows": 90,
+      "sha256": "e8478c37861108e3e5d19652e583e0b19779e130a69511c4b0a00a869cd9cb00"
+    },
+    "options/spy_options_2005_2021.csv.gz": {
+      "bytes": 264823217,
+      "first_date": "2005-01-10",
+      "last_date": "2021-01-29",
+      "rows": 7399162,
+      "sha256": "f2c0066700ae6441f4987a55dcc8bf08e501020d02b5cb663631578b4d6b05ad"
+    },
+    "options/spy_options_2021_2023.csv.gz": {
+      "bytes": 138932051,
+      "first_date": "2021-02-01",
+      "last_date": "2023-12-29",
+      "rows": 3731351,
+      "sha256": "10a25a0221cc2260a8d93f7c36f95823a3a376e1d7871be575b8535a56dbb375"
+    },
+    "options/spy_options_2024_2025.csv.gz": {
+      "bytes": 76699663,
+      "first_date": "2024-01-02",
+      "last_date": "2025-08-29",
+      "rows": 2064943,
+      "sha256": "d81635ca3e016f9c31a0a927d1c23aada3274fd90730fc2f2cefcdce4598a8f6"
+    },
+    "spy_underlying.csv.gz": {
+      "bytes": 182619,
+      "first_date": "2004-01-02",
+      "last_date": "2025-08-29",
+      "rows": 7974,
+      "sha256": "c9bcdd1b37be267891ba9de87d17efec37300a38f7610564ac6561768e8a4102"
+    },
+    "zero_curve.csv.gz": {
+      "bytes": 1582423,
+      "first_date": "2004-01-02",
+      "last_date": "2025-08-29",
+      "rows": 215672,
+      "sha256": "4a6dc7efc37205eddb7f14a070a7b70f5f7f6c15fdd9b64570b25a2f735a5a19"
+    }
+  },
+  "underlying": {
+    "duplicates": 0,
+    "excluded": 0,
+    "first_date": "2004-01-02",
+    "inconsistent_ohlc": 1,
+    "last_date": "2025-08-29",
+    "missing_close": 0,
+    "other_secid": 2524,
+    "rows": 5450
+  }
+}

@@ -12,3 +12,14 @@ venv/
 # Editor
 .vscode/
 .DS_Store
+
+# Licensed historical market data
+/data/
+*.parquet
+*.csv.gz
+*.duckdb
+*.duckdb.wal
+.env
+.env.*
+.pgpass
+pgpass.conf
