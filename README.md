@@ -2,20 +2,40 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
-[![Status](https://img.shields.io/badge/Status-Complete-success.svg)]()
 
-A systematic backtesting framework for 12 well-documented options strategies
-across put, call, combined, and implied-volatility categories, tested against
-a 25-ticker S&P 500 basket over a 5-year window (2021-2026).
+**All performance figures and charts in this README, [ANALYSIS.md](ANALYSIS.md)
+and `results/` are legacy V1 results.** V1 used Yahoo Finance closes and modeled
+premiums. No V2 performance results have been generated.
+
+## V2 data infrastructure
+
+The primary historical source is **OptionMetrics IvyDB US**, accessed through
+**Wharton Research Data Services (WRDS)** via Cornell University. The SPY
+pipeline selects SECID 109820 and processes option prices, daily underlying
+prices, zero curves and distributions. Licensed files stay local under
+`data/raw/` and `data/processed/`. The MIT license covers the code only.
+
+With authorized local exports and Python 3.11+, follow the
+[Phase 1 guide](docs/phase-1.md) and [aggregate manifest](docs/ivydb-manifest.json).
+`python -m src.ivydb` validates input schemas and builds compressed Parquet
+with yearly option partitions. `python -m src.ivydb --verify` checks local file
+integrity. The as-of helpers restrict rate and realized dividend lookups to
+information from earlier dates.
+
+Run `python -m pytest -q` for the offline suite. The licensed integration test
+requires a separate, explicit local opt-in with `--with-wrds`.
+
+## Legacy V1 baseline
+
+V1 tests 12 options strategies across put, call, combined and implied-volatility
+categories on a 25-ticker S&P 500 basket over a 5-year window (2021–2026).
 
 Extends [OptionsPricingEngine](https://github.com/ryaneefeng/OptionsPricingEngine)
 (Black-Scholes pricing, Greeks, Newton-Raphson implied vol solver) with a data
 pipeline, signal generation, a pluggable multi-strategy backtest engine, and
 performance analysis.
 
-**Full analysis, honest findings, and all 12 equity curves: see [ANALYSIS.md](ANALYSIS.md)**
-
-## Quick start
+### V1 quick start
 ```bash
 pip install -r requirements.txt
 cd src
@@ -27,8 +47,9 @@ metrics, and saves an equity curve + drawdown chart to `results/<category>/`.
 
 ## Project structure
 ```
-iv-hv-backtester/
-├── data/
+OptionsStrategyBacktester/
+├── data/                (local only)
+├── docs/
 ├── notebooks/
 │   ├── check_long_put.py
 │   ├── check_worst_trade.py
@@ -38,6 +59,7 @@ iv-hv-backtester/
 │   ├── combined/
 │   └── iv/
 ├── src/
+│   ├── ivydb/
 │   ├── main.py
 │   ├── core/
 │   │   ├── data_pipeline.py
@@ -55,15 +77,17 @@ iv-hv-backtester/
 │   ├── conftest.py
 │   ├── test_backtest.py
 │   ├── test_data_pipeline.py
+│   ├── test_ivydb.py
 │   ├── test_metrics.py
 │   ├── test_pricing.py
 │   └── test_signals.py
 ├── requirements.txt
+├── requirements-ivydb.txt
 ├── README.md
 └── ANALYSIS.md
 ```
 
-## The 12 strategies
+## The 12 legacy V1 strategies
 
 | Category | Strategies |
 |---|---|
@@ -72,7 +96,7 @@ iv-hv-backtester/
 | Combined | Long Straddle, Iron Condor, Collar |
 | Implied Volatility | Short Straddle (vol spike), Long Strangle (vol compression), Calendar Spread |
 
-## Results summary (ranked by Sharpe)
+## Legacy V1 results (ranked by Sharpe)
 
 | Rank | Strategy | Trades | Total PnL | Sharpe | Max Drawdown |
 |---|---|---|---|---|---|
@@ -103,7 +127,7 @@ Top performer (Long Straddle) vs. bottom performer (Iron Condor):
 </tr>
 </table>
 
-## Methodology
+## Legacy V1 methodology
 - **Universe**: 25 liquid S&P 500 names across 10 sectors, 5 years of daily
   closes (2021-2026).
 - **Vol proxy**: no free source of historical single-name options data exists,
