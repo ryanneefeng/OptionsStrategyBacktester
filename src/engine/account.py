@@ -1,0 +1,180 @@
+"""Strategy-independent signed cost basis, cash ledger and daily valuation."""
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal, ROUND_HALF_EVEN
+from types import MappingProxyType
+from typing import Mapping
+
+from .market import Contract, Session, check_day, number
+
+ZERO = Decimal(0)
+
+
+class Rejected(ValueError):
+    """Expected order rejection, with no state change."""
+
+
+@dataclass(frozen=True)
+class Fill:
+    day: date
+    contract: Contract
+    quantity: int
+    action: str
+    price: Decimal
+    fee: Decimal = ZERO
+    assumed_size: bool = False
+
+    def __post_init__(self):
+        check_day(self.day)
+        object.__setattr__(self, "price", number(self.price))
+        object.__setattr__(self, "fee", number(self.fee))
+        if type(self.quantity) is not int or not self.quantity:
+            raise ValueError("Invalid transaction quantity")
+        if self.price < 0 or self.fee < 0:
+            raise ValueError("Invalid transaction price or fee")
+        if self.action in ("open", "close"):
+            if self.price == 0 or self.day >= self.contract.expiry:
+                raise ValueError("Invalid trade price or date")
+        elif self.action not in ("cash_settle", "expire", "exercise_proxy", "assignment_proxy"):
+            raise ValueError("Unknown transaction action")
+        elif self.day != self.contract.expiry:
+            raise ValueError("Settlement outside expiry")
+
+    @property
+    def cash_change(self) -> Decimal:
+        return -self.quantity * self.contract.multiplier * self.price - self.fee
+
+
+@dataclass(frozen=True)
+class Position:
+    contract: Contract
+    quantity: int
+    basis: Decimal  # signed total cost, including opening fees
+
+
+@dataclass(frozen=True)
+class Margin:
+    short_fraction: Decimal = Decimal(1)
+    cash_reserve: Decimal = ZERO
+    max_capital: Decimal | None = None
+
+    def __post_init__(self):
+        for name in ("short_fraction", "cash_reserve", "max_capital"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, number(value))
+        if self.short_fraction <= 0 or self.cash_reserve < 0:
+            raise ValueError("Invalid short collateral or reserve")
+        if self.max_capital is not None and self.max_capital < 0:
+            raise ValueError("Invalid capital limit")
+
+    def collateral(self, position: Position) -> Decimal:
+        contract = position.contract
+        return (max(-position.quantity, 0) * contract.multiplier
+                * contract.strike * self.short_fraction)
+
+
+@dataclass(frozen=True)
+class Statement:
+    day: date
+    positions: Mapping[int, Position]
+    marks: Mapping[int, Decimal]
+    cash: Decimal
+    realized: Decimal
+    unrealized: Decimal | None
+    equity: Decimal | None
+    margin: Decimal
+    capital_used: Decimal
+    free_cash: Decimal
+    breach: bool | None
+    issues: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Portfolio:
+    initial: Decimal
+    cash: Decimal
+    realized: Decimal = ZERO
+    positions: Mapping[int, Position] = field(default_factory=dict)
+
+    @classmethod
+    def funded(cls, cash):
+        cash = number(cash)
+        if cash <= 0:
+            raise ValueError("Initial funding must be positive")
+        return cls(cash, cash)
+
+    def __post_init__(self):
+        object.__setattr__(self, "positions", MappingProxyType(dict(self.positions)))
+        basis = sum((p.basis for p in self.positions.values()), ZERO)
+        if self.initial + self.realized - basis != self.cash:
+            raise ArithmeticError("Cash and position basis do not reconcile")
+
+    def apply(self, fills: tuple[Fill, ...]) -> "Portfolio":
+        """Project the entire basket. A rejected leg never changes the original."""
+        positions = dict(self.positions)
+        cash, realized = self.cash, self.realized
+        for fill in fills:
+            key = fill.contract.option_id
+            old = positions.get(key, Position(fill.contract, 0, ZERO))
+            if old.contract != fill.contract:
+                raise Rejected(f"{key}: changed contract terms")
+            quantity = old.quantity + fill.quantity
+            if fill.action == "open":
+                if old.quantity * fill.quantity < 0:
+                    raise Rejected(f"{key}: open would offset existing position")
+                basis = old.basis - fill.cash_change
+            else:
+                if old.quantity * fill.quantity >= 0 or abs(fill.quantity) > abs(old.quantity):
+                    raise Rejected(f"{key}: invalid closing quantity")
+                # Allocate to cents on partial closes. The final close absorbs the residual.
+                allocated = old.basis
+                if quantity:
+                    allocated = (old.basis * abs(fill.quantity) / abs(old.quantity)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+                realized += fill.cash_change - allocated
+                basis = old.basis - allocated
+            cash += fill.cash_change
+            if quantity:
+                positions[key] = Position(old.contract, quantity, basis)
+            else:
+                del positions[key]
+        return Portfolio(self.initial, cash, realized, positions)
+
+    def statement(self, session: Session, policy: Margin,
+                  blocked: Mapping[int, str]) -> Statement:
+        marks, issues = {}, []
+        value = collateral = long_cost = ZERO
+        for key, position in self.positions.items():
+            collateral += policy.collateral(position)
+            if position.quantity > 0:
+                long_cost += position.basis
+            quote = session.chain.get(key)
+            if quote and quote.contract != position.contract:
+                raise ValueError(f"{key}: changed valuation terms")
+            reason = blocked.get(key) or (quote.problem(session.day) if quote else "missing quote")
+            if reason:
+                issues.append(f"{key}: {reason}")
+                continue
+            mark = quote.bid if position.quantity > 0 else quote.ask
+            marks[key] = mark
+            value += mark * position.quantity * position.contract.multiplier
+
+        equity = unrealized = None
+        if not issues:
+            equity = self.cash + value
+            unrealized = value - sum((p.basis for p in self.positions.values()), ZERO)
+            if equity != self.initial + self.realized + unrealized:
+                raise ArithmeticError("Equity and PnL do not reconcile")
+
+        used = long_cost + collateral
+        free = self.cash - collateral - policy.cash_reserve
+        breach = None if equity is None else equity < collateral
+        if free < 0 or (policy.max_capital is not None and used > policy.max_capital):
+            breach = True
+        if breach:
+            issues.append("margin breach")
+        return Statement(session.day, self.positions, MappingProxyType(marks), self.cash,
+                         self.realized, unrealized, equity, collateral, used, free,
+                         breach, tuple(issues))

@@ -1,0 +1,153 @@
+"""Immutable observations and order instructions. Prices are per underlying unit."""
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from types import MappingProxyType
+from typing import Literal, Mapping
+
+
+def number(value) -> Decimal:
+    result = Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError("Non-finite price or parameter")
+    return result
+
+
+def check_day(day):
+    if type(day) is not date:
+        raise ValueError("Expected a calendar date without a time component")
+
+
+@dataclass(frozen=True)
+class Contract:
+    option_id: int
+    strike: Decimal
+    expiry: date
+    right: Literal["C", "P"]
+    multiplier: int = 100
+    settlement: str = "physical"
+    exercise: str = "A"
+    timing: str = "PM"
+    last_trading_day: date | None = None
+
+    def __post_init__(self):
+        check_day(self.expiry)
+        object.__setattr__(self, "strike", number(self.strike))
+        if type(self.option_id) is not int or self.option_id <= 0:
+            raise ValueError("Expected positive listed option ID")
+        if self.strike <= 0 or self.right not in ("C", "P"):
+            raise ValueError("Invalid strike or option type")
+        if type(self.multiplier) is not int or self.multiplier <= 0:
+            raise ValueError("Missing or invalid contract multiplier")
+        if self.last_trading_day is not None:
+            check_day(self.last_trading_day)
+            if self.last_trading_day > self.expiry:
+                raise ValueError("Last trading date follows expiry")
+
+    def intrinsic(self, level: Decimal) -> Decimal:
+        difference = level - self.strike
+        return max(Decimal(0), difference if self.right == "C" else -difference)
+
+
+@dataclass(frozen=True)
+class Quote:
+    contract: Contract
+    observed: date
+    bid: Decimal | None
+    ask: Decimal | None
+    bid_size: int | None = None
+    ask_size: int | None = None
+
+    def __post_init__(self):
+        check_day(self.observed)
+        for side in ("bid", "ask"):
+            value = getattr(self, side)
+            if value is not None:
+                object.__setattr__(self, side, number(value))
+        for size in (self.bid_size, self.ask_size):
+            if size is not None and (type(size) is not int or size < 0):
+                raise ValueError("Invalid displayed quantity")
+
+    def problem(self, day: date) -> str | None:
+        if self.observed != day:
+            return "stale quote"
+        if self.bid is None or self.ask is None:
+            return "missing side"
+        if self.bid <= 0 or self.ask < self.bid:
+            return "nonpositive or crossed quote"
+        if day > (self.contract.last_trading_day or self.contract.expiry):
+            return "past last trading day"
+        return None
+
+
+@dataclass(frozen=True)
+class Session:
+    day: date
+    quotes: tuple[Quote, ...] = ()
+    # Explicit final underlying levels by option ID, never inferred from a later close.
+    settlements: Mapping[int, Decimal] = field(default_factory=dict)
+    exercise_notices: tuple[int, ...] = ()
+    underlying_close: Decimal | None = None
+    chain: Mapping[int, Quote] = field(init=False, repr=False)
+
+    def __post_init__(self):
+        check_day(self.day)
+        if self.underlying_close is not None:
+            price = number(self.underlying_close)
+            if price <= 0:
+                raise ValueError("Invalid underlying close")
+            object.__setattr__(self, "underlying_close", price)
+        quotes = tuple(self.quotes)
+        chain = {q.contract.option_id: q for q in quotes}
+        if len(chain) != len(quotes):
+            raise ValueError("Duplicate option ID in session")
+        if any(q.observed > self.day for q in quotes):
+            raise ValueError("Future quote in session")
+        levels = {key: number(value) for key, value in self.settlements.items()}
+        if any(level < 0 for level in levels.values()):
+            raise ValueError("Negative settlement level")
+        object.__setattr__(self, "quotes", quotes)
+        object.__setattr__(self, "chain", MappingProxyType(chain))
+        object.__setattr__(self, "settlements", MappingProxyType(levels))
+        object.__setattr__(self, "exercise_notices", tuple(self.exercise_notices))
+
+    def select(self, expiry: date, right: str, strike: Decimal,
+               option_id: int | None = None) -> Contract | None:
+        """Exact live listing only. Ambiguous terms require the vendor ID."""
+        target = number(strike)
+        matches = []
+        for quote in self.quotes:
+            c = quote.contract
+            if option_id is not None and c.option_id != option_id:
+                continue
+            if (c.expiry, c.right, c.strike) == (expiry, right, target) and not quote.problem(self.day):
+                matches.append(c)
+        if len(matches) > 1:
+            raise ValueError("Ambiguous listing. Specify option_id")
+        return next(iter(matches), None)
+
+
+@dataclass(frozen=True)
+class Leg:
+    option_id: int
+    quantity: int  # positive buys, negative sells
+    effect: Literal["open", "close"]
+
+    def __post_init__(self):
+        if type(self.option_id) is not int or self.option_id <= 0:
+            raise ValueError("Invalid option ID")
+        if type(self.quantity) is not int or not self.quantity:
+            raise ValueError("Expected a nonzero integer quantity")
+        if self.effect not in ("open", "close"):
+            raise ValueError("Specify open or close")
+
+
+@dataclass(frozen=True)
+class Order:
+    legs: tuple[Leg, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "legs", tuple(self.legs))
+        if not self.legs or len({leg.option_id for leg in self.legs}) != len(self.legs):
+            raise ValueError("Order requires distinct contract legs")
