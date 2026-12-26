@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 from datetime import date
+from decimal import Decimal
 from typing import Iterable
 
 from src.engine import Engine, Leg, Order, Session
@@ -12,6 +13,7 @@ from src.pricing.market import Analysis, Observation, analyze
 from .config import Settings
 from .selection import Unavailable, reference_for_listing, select
 from .strategies import STRATEGIES, Signals
+from .valuation import POLICIES, DailyValuations, value_close
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,13 @@ class Outcome:
     diagnostics: tuple[dict | Analysis, ...]
     warnings: tuple[str, ...]
     limitations: tuple[str, ...]
+    valuations: tuple[DailyValuations, ...]
+
+    def equity_series(self, policy: str) -> tuple[tuple[date, Decimal | None], ...]:
+        """Select one complete dated series explicitly, retaining every gap."""
+        if policy not in POLICIES:
+            raise ValueError(f"Unknown valuation policy {policy!r}")
+        return tuple((row.day, row.policies[policy].equity) for row in self.valuations)
 
 
 class Manager:
@@ -136,6 +145,7 @@ def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date,
     books = {name: Replay(engine) for name in settings.strategies}
     managers = {name: Manager(name, settings) for name in books}
     diagnostics = {name: [] for name in books}
+    valuations = {name: [] for name in books}
     previous_next = None
     for index, ((day, next_day), frame) in enumerate(zip(schedule.items(), frames, strict=True)):
         frame = _resolve_frame(frame)
@@ -159,7 +169,8 @@ def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date,
             def decide(current, state):
                 return manager.orders(current, state, frame.signal, index, next_day, exchange_dates)
 
-            book.advance(session, decide)
+            statement = book.advance(session, decide)
+            valuations[name].append(value_close(session, statement))
             for order in book.pending:
                 if order.legs[0].effect == "open":
                     diagnostics[name].extend(_diagnostics(frame, order, settings, rate_lookup))
@@ -176,5 +187,6 @@ def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date,
         if not result.transactions:
             manager.warnings.add("no executions")
         outcomes[name] = Outcome(result, tuple(manager.events), tuple(diagnostics[name]),
-                                 tuple(sorted(manager.warnings)), manager.strategy.limitations)
+                                 tuple(sorted(manager.warnings)), manager.strategy.limitations,
+                                 tuple(valuations[name]))
     return outcomes

@@ -219,6 +219,48 @@ def test_zero_bid_and_filtered_row_have_distinct_exported_diagnostics(tmp_path, 
     assert audit["zero_bid_only_days"] == 0
     assert audit["missing_marks_by_side"]["long"] == {
         "zero bid with positive ask": 1, "nonfinite side": 1}
+    values = read(stage / "long_straddle/valuations.jsonl")[65]
+    for valuation in values["policies"].values():
+        assert valuation["equity"] is None and valuation["mark_issues"]["2"] == "nonfinite side"
+    assert set(summary["missing_equity_by_policy"].values()) == {1}
+
+
+def test_export_named_valuations_with_observed_inputs_and_missing_counts(tmp_path, sample):
+    dataset, cfg = sample
+    cfg["periods"] = [dict(cfg["periods"][0], end=cfg["periods"][1]["end"])]
+    path = dataset / "options/2024.parquet"
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE chain AS SELECT * FROM read_parquet(?)", [str(path)])
+        db.execute("""UPDATE chain SET usable_quote = false, best_bid = 0
+                   WHERE date = (SELECT max(date) FROM chain) AND optionid = 1""")
+        db.execute("COPY chain TO ? (FORMAT PARQUET)", [str(path)])
+    root = tmp_path / "series"
+    run(dataset, root, cfg, "development")
+    manifest = read(root / "experiment.json")[0]
+    assert manifest["schema"] == 4 and manifest["official_valuation"] == "strict"
+    stage = root / "development"
+    directory = stage / "long_straddle"
+    daily = read(directory / "daily.jsonl")
+    valuations = read(directory / "valuations.jsonl")
+    summary = read(stage / "complete.json")[0]["strategies"]["long_straddle"]
+    assert summary["missing_equity"] == 1
+    assert summary["missing_equity_by_policy"] == {
+        "strict": 1, "indicative_midpoint": 0, "conservative_extended": 0}
+    assert daily[65]["equity"] is None and "incomplete daily valuation" in summary["warnings"]
+    for original, row in zip(daily, valuations, strict=True):
+        assert original["day"] == row["day"]
+        assert row["policies"].keys() == manifest["valuation_policies"].keys()
+        for field in ("equity", "unrealized", "marks", "mark_issues"):
+            assert row["policies"]["strict"][field] == original[field]
+    observed = valuations[65]["option_inputs"]["1"]
+    assert observed["observed"] == daily[65]["day"]
+    assert observed["condition"] == "zero bid with positive ask"
+    assert Decimal(observed["bid"]) == 0 and Decimal(observed["ask"]) == 2
+    # Cash 149590 plus two signed option marks, with the second bid still positive.
+    assert Decimal(valuations[65]["policies"]["indicative_midpoint"]["equity"]) == 149840
+    assert Decimal(valuations[65]["policies"]["conservative_extended"]["equity"]) == 149690
+    assert all(Decimal(v["equity"]) == 149590 for v in valuations[66]["policies"].values())
+    assert not valuations[66]["option_inputs"]
 
 
 def test_frozen_settings_and_boundaries_across_both_transitions(tmp_path, sample):

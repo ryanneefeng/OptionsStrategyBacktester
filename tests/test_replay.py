@@ -88,6 +88,14 @@ def test_real_signal_to_final_cash(name):
             for d, signal in rows.items()]
     outcome = simulate(config(name), data)[name]
     result = outcome.result
+    for state, snapshot in zip(result.daily, outcome.valuations, strict=True):
+        strict = snapshot.policies["strict"]
+        assert state.day == snapshot.day
+        assert (strict.equity, strict.unrealized, strict.marks, strict.mark_issues) == (
+            state.equity, state.unrealized, state.marks, state.mark_issues)
+        assert snapshot.policies["conservative_extended"] == strict
+        if not state.positions:
+            assert snapshot.policies["indicative_midpoint"].equity == state.cash
     decision = result.decisions[0]
     assert (decision.submitted, decision.attempted) == (DAY, day(1))
     assert {f.contract.option_id: f.quantity for f in decision.fills} == expected

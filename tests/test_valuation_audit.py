@@ -9,7 +9,9 @@ import pytest
 
 from src.engine import Contract, Engine, Execution, Leg, Order, Quote, Session
 from src.engine.account import Rejected
+from src.engine.simulation import Replay
 from src.replay.runner import _valuation_audit
+from src.replay.valuation import value_close
 
 
 MONDAY = date(2024, 6, 3)
@@ -68,6 +70,11 @@ def test_missing_mark_has_specific_cause_without_trading_or_filling_gap(qty, obs
     assert gap.free_cash == entry.free_cash and gap.capital_used == entry.capital_used
     assert gap.mark_issues == {1: reason} and not gap.marks
     assert gap.equity is gap.unrealized is None
+    analysis = value_close(sessions[2], gap)
+    if reason != "zero bid with positive ask":
+        for valuation in analysis.policies.values():
+            assert valuation.equity is valuation.unrealized is None
+            assert valuation.mark_issues == gap.mark_issues and not valuation.marks
     with pytest.raises(ValueError, match="Missing portfolio valuation"):
         result.performance()
     # No displayed quantity. The current prices still support a strict mark.
@@ -108,6 +115,8 @@ def test_missing_final_settlement_dominates_zero_bid():
     assert last.mark_issues == {1: "missing final settlement level"}
     assert last.equity is None and last.margin == 10000
     assert _valuation_audit(result.daily)["zero_bid_only_days"] == 0
+    for valuation in value_close(sessions[-1], last).policies.values():
+        assert valuation.equity is None and valuation.mark_issues == last.mark_issues
 
 
 def test_zero_bid_on_existing_short_cannot_authorize_new_exposure():
@@ -121,3 +130,25 @@ def test_zero_bid_on_existing_short_cannot_authorize_new_exposure():
     assert len(result.transactions) == 1 and set(result.daily[-1].positions) == {1}
     assert result.daily[-1].equity is None
     assert result.daily[-1].cash == 150100 and result.daily[-1].margin == 10000
+    # Repeat the same stream, valuing after every advance, including the
+    # pending opening instruction. The engine result must match in full.
+    book = Replay(ENGINE)
+    for session in sessions:
+        state = book.advance(session, lambda s, _: orders.get(s.day, ()))
+        snapshot = value_close(session, state)
+    assert snapshot.policies["indicative_midpoint"].equity == 150095
+    assert snapshot.policies["conservative_extended"].equity == 150090
+    assert book.finish() == result
+
+
+def test_analytical_marks_cannot_override_assignment_block_or_use_a_later_session():
+    sessions = [Session(day(i), (quote(i),)) for i in (0, 1)]
+    sessions.append(Session(day(2), (quote(2, 0, 1),), exercise_notices=(1,)))
+    opening = Order((Leg(1, -1, "open"),))
+    result = ENGINE.run(sessions, lambda s, _: [opening] if s.day == MONDAY else [])
+    last = result.daily[-1]
+    for valuation in value_close(sessions[-1], last).policies.values():
+        assert not valuation.marks and valuation.equity is None
+        assert "assignment notice" in valuation.mark_issues[1]
+    with pytest.raises(ValueError, match="matching session"):
+        value_close(sessions[-1], result.daily[1])

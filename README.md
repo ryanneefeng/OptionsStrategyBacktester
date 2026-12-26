@@ -40,10 +40,20 @@ portfolios with next-session execution, explicit assignment and stock
 conventions, and chronological development, validation and holdout runs.
 The [smoke configuration](configs/phase-4-smoke.json) and
 [full configuration](configs/phase-4.json) enable assumed quote-only fills.
+
+Each replay keeps official **strict** equity in `daily.jsonl` and exports
+[three daily valuation series](docs/phase-4.md#daily-valuation-policies) in
+`valuations.jsonl`. `indicative_midpoint` uses the midpoint on every valid
+option. `conservative_extended` marks longs at bid and shorts at ask.
+Both analytical series accept current verified zero bids with positive asks.
+Neither guarantees a liquidation price. Strict capital checks can still
+block trades when official equity is unavailable. The three series share
+one trading history, one cash ledger and the same settlements.
+
 **Regenerate all pre-correction historical results before comparing performance.**
-The [expiration-calendar correction](docs/phase-4.md#historical-expiration-calendar)
-has been verified with synthetic inputs only. Run licensed experiments separately
-in an authorized environment with fresh external output directories.
+The repository tests use synthetic inputs for valuation exports. Run licensed
+experiments separately in an authorized environment with fresh external
+output directories.
 
 ## Legacy V1 baseline
 

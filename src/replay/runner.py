@@ -20,6 +20,7 @@ from src.ivydb.asof import zero_rate
 from .config import STAGES, parse_config
 from .experiment import run_period
 from .feed import calendar, frames
+from .valuation import POLICIES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,7 +51,8 @@ def _manifest(settings, periods, dataset):
         for module in sorted((ROOT / "src" / package).glob("*.py")):
             code.update(module.name.encode())
             code.update(module.read_bytes())
-    return dict(schema=3, settings=settings, periods=periods, code_sha256=code.hexdigest(),
+    return dict(schema=4, settings=settings, periods=periods, code_sha256=code.hexdigest(),
+                official_valuation="strict", valuation_policies=POLICIES,
                 snapshot_manifest_sha256=hashlib.sha256((dataset / "manifest.json").read_bytes()).hexdigest(),
                 python=platform.python_version(),
                 packages={p: version(p) for p in ("duckdb", "exchange-calendars", "numpy", "pandas")},
@@ -59,7 +61,10 @@ def _manifest(settings, periods, dataset):
                              "no early exercise or assignment", "PM reference close cash proxy",
                              "contractual DTE selection, XNYS reference close for pricing and settlement",
                              "proxy proceeds available only after reference close execution",
-                             "strict two-sided option marks, long bid and short ask, no indicative marks",
+                             "only strict statements authorize trades and determine capital",
+                             "analytical marks are not guaranteed liquidation prices",
+                             "current uncrossed sides only, literal zero bid requires positive ask",
+                             "same post-settlement cash and stock close for every policy, no gap filling",
                              "no overlap", "fresh capital and indicators each period"])
 
 
@@ -100,6 +105,7 @@ def _save(directory, outcome, settings):
     result = outcome.result
     _write(directory / "initial.json", [dict(cash=result.initial, equity=result.initial)])
     _write(directory / "daily.jsonl", result.daily)
+    _write(directory / "valuations.jsonl", outcome.valuations)
     _write(directory / "orders.jsonl", result.decisions)
     _write(directory / "selection.jsonl", outcome.events)
     _write(directory / "diagnostics.jsonl", outcome.diagnostics)
@@ -112,6 +118,9 @@ def _save(directory, outcome, settings):
                 transactions=len(result.transactions),
                 rejected=sum(d.reason is not None for d in result.decisions),
                 missing_equity=sum(s.equity is None for s in result.daily),
+                missing_equity_by_policy={
+                    policy: sum(row.policies[policy].equity is None for row in outcome.valuations)
+                    for policy in POLICIES},
                 valuation_audit=_valuation_audit(result.daily),
                 assumed_fills=sum(f.assumed_size for f in result.transactions),
                 open_at_end=bool(result.daily[-1].positions))

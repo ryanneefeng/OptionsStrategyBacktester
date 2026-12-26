@@ -6,9 +6,9 @@ the legal expiration date excluded valid Saturday listings. This could leave
 no eligible tenor, change which contract won, or produce zero transactions.
 Regenerate in fresh directories with the corrected engine before comparing
 any strategies or stages. Keep old runs separate. Schema 2 introduced
-explicit date conventions. Schema 3 adds valuation diagnostics and records
-the unchanged strict marking policy. Each change alters the experiment digest.
-The correction was tested only on generated inputs.
+explicit date conventions. Schema 3 added valuation diagnostics. Schema 4
+adds [daily valuation policies](#daily-valuation-policies). Each change
+alters the experiment digest. Use a fresh output root for schema 4.
 
 ## Audit at 2ae077b
 
@@ -79,8 +79,9 @@ this look-ahead and separates order, execution, mark and settlement dates.
    one observation at a time. `Engine.run` uses the same implementation.
    Each strategy has its own pending orders, ledger and margin state.
    At each new close, try pending instructions once, process expiries, mark
-   holdings and only then form the next instructions. The engine reconciles
-   quantities and cash at the end of every period.
+   holdings and only then form the next instructions. Once `advance` returns,
+   `src/replay/valuation.py` reads the session and official statement for
+   analysis. The engine reconciles quantities and cash at the end of every period.
 5. `runner.py` writes structured records, summarizes warnings and enforces
    independent chronological periods. No strategy computes returns or
    searches parameters.
@@ -153,7 +154,7 @@ shorts. The old message alone cannot establish which cause predominated.
 
 The engine now classifies the current observation once per check.
 Execution and portfolio marking apply separate rules to that classification.
-**No valuation or execution threshold changed.** Current positive locked
+**Official valuation and execution thresholds are unchanged.** Current positive locked
 quotes qualify for the base price check. Orders still require all existing
 execution checks. A strict mark needs no displayed size and uses the current
 bid for a long or ask for a short. A missing strict mark still blocks new
@@ -162,7 +163,7 @@ exposure during the projected portfolio check in `Engine._attempt`.
 | Observation | Execution price check | Strict portfolio mark |
 | --- | --- | --- |
 | Current positive bid at or below ask | Pass | Long bid, short ask |
-| Literal zero bid with positive ask | Reject | Unknown, flagged for indicative review |
+| Literal zero bid with positive ask | Reject | Unknown |
 | Missing bid, negative bid, missing ask, both missing or nonpositive ask | Reject | Unknown, distinct reason |
 | Positive bid above positive ask | Reject | Unknown, crossed quote |
 | Stale, past trading cutoff, filtered row or absent contract | Reject | Unknown, distinct reason |
@@ -188,40 +189,60 @@ a gap. Cash, realized PnL and collateral remain reportable.
 - `zero_bid_only_days` counts days when **every** missing mark had a zero
   bid and positive ask. `short_zero_bid_only_days` is the subset where all
   affected legs were short. A simultaneous absent contract, missing stock
-  price or blocked settlement rules out both counts. These are potential
-  coverage gains, with no guarantee the observations are reliable.
+  price or blocked settlement rules out both counts. Under the verified
+  source convention, the drop in missing days for either analytical
+  policy should equal `zero_bid_only_days`.
 
-#### Proposed sensitivity analysis, pending review
+### Daily valuation policies
 
-Keep strict equity as the official series. First verify the source's zero
-encoding, timing and contract identity. A literal zero alone cannot prove
-a genuine market. Only consider a current, unblocked, verified zero bid
-with a finite positive ask A. Keep other strict marks unchanged and leave
-any series with another missing input unknown.
+One replay produces three dated equity series on the same post-settlement
+holdings. The option marks below are per underlying unit. A valid positive
+market has a current, finite bid B and ask A with 0 < B ≤ A.
 
-For a separate indicative comparison, the arithmetic midpoint would be A/2.
-This assumes a zero endpoint and can overstate a long's exit proceeds or
-understate a short's buyback cost. For a conservative comparison, use no
-sale proceeds on the affected long and the full ask on the affected short.
-For signed quantity q and multiplier m, the two scenario endpoints are
-0 and q × m × A. Take the smaller for the conservative contribution.
-These are hypothetical bounds within the assumed price interval. Actual
-liquidation may be impossible or cost more after size, fees and slippage.
-Zero proceeds would be a labeled stress assumption only for a verified
-zero bid. A missing price would always remain unknown.
+| Policy ID | Positive market | Verified B = 0, A > 0 |
+| --- | --- | --- |
+| `strict` (official) | Long B, short A | Unknown for both |
+| `indicative_midpoint` | (B + A) / 2 for both | A / 2 for both |
+| `conservative_extended` | Long B, short A | Long 0, short A |
 
-For example, one short contract with multiplier 100, bid USD 0 and ask
-USD 0.10 has unknown strict value. The indicative liability would be USD 5
-and the ask-based liability USD 10. For the long, the corresponding asset
-values would be USD 5 and USD 0. The
-[LS Opportunity Fund's November 2022 filing](https://www.sec.gov/Archives/edgar/data/1437249/000158064223000619/vat_ncsrs.htm)
-describes midpoint pricing and an ask-based fallback for written options
-when no bid is reported. That policy does not establish how this feed
-encodes a zero or establish executable liquidity.
+The midpoint applies to **every eligible option**, even on days with
+complete strict equity. For one short with multiplier 100, bid USD 0 and
+ask USD 0.10, strict equity is unknown. The midpoint liability is USD 5
+and the extended liability is USD 10. For a long the corresponding asset
+values are USD 5 and USD 0. The observed zero is essential. These analytical
+prices carry no guarantee of liquidation, available size or transaction cost.
+Midpoints can overstate sale proceeds or understate buyback costs. Even a
+bid or ask mark can differ from a fill after fees, slippage and size limits.
 
-Neither hypothetical series is calculated by the engine. Any future
-comparison should remain separate from official PnL, performance, signals,
-margin checks, order eligibility, available cash and settlement.
+The source must encode a genuine zero bid as numeric zero. Phase 1 derives
+its zero-bid flag from that same value. Replay checks the original current
+bid and positive ask, observation date, trading cutoff, contract identity
+and the strict reason for the missing mark. Only the zero-bid classification
+qualifies for the extension. The source convention must be verified before
+using the series with another feed. No bid is inferred from a null,
+sentinel, missing row or absent trade. The Phase 1 execution flag and
+stored execution-eligible midpoint remain unchanged.
+
+All policies use the same funded stock close, cash and realized PnL. A
+stale, crossed, invalid or absent quote, missing stock price, unresolved
+settlement or early notice leaves the affected mark unknown. If any leg
+is unknown under a policy, retain its reason and the other valid marks,
+and set that policy's equity and unrealized PnL to null. Never reuse a
+previous mark or pick whichever policy has a price. Settled legs have
+already left the portfolio. Their proceeds enter through cash exactly once.
+
+For each complete policy, sum mark × signed quantity × multiplier over
+holdings. Add this signed value to cash for equity. Subtract signed open
+basis from the value for unrealized PnL. Equity reconciles to initial
+cash plus common realized PnL plus policy-specific unrealized PnL.
+All three start from the same pre-trade balance in `initial.json`.
+
+**Strict capital controls remain binding.** Missing official marks can
+still prevent an opening even when both analytical series are complete.
+The engine alone determines orders, sizing, fills, margin, available cash
+and settlement. The analytical series measure the same trades and cannot
+show which trades a less restrictive funding policy would have allowed.
+The existing engine performance method continues to use strict equity.
 
 ### Historical expiration calendar
 
@@ -321,8 +342,9 @@ The date must precede development. Phase 1 `zero_rate` uses a strictly prior
 curve at the calendar tenor to the PM reference close. Phase 3 prices at current EWMA and
 reports independent midpoint IV status alongside vendor IV. Unavailable
 rates do not supply a price. The default records vendor IV and sides and
-leaves model diagnostics disabled. No diagnostic, midpoint or theoretical
-price enters execution, marking or settlement.
+leaves model diagnostics disabled. These model diagnostics never supply
+execution, marks or settlement. Analytical midpoint marks use observed
+quote sides independently of the pricing and IV settings.
 
 ## Chronological evaluation
 
@@ -386,7 +408,7 @@ Inspect counts and warnings. Zero trades can follow from warmup, no signal,
 ineligible expiries, missing PM matches or strict size checking. Review
 `sessions.jsonl`, `selection.jsonl` and `orders.jsonl` before proceeding.
 In particular, zero usable quotes needs investigation. Do not infer liquidity
-from successful quote-only attempts. Historical smoke results are unknown.
+from successful quote-only attempts. Keep historical smoke results private.
 
 For the full design use a fresh destination. Issue these commands separately,
 reviewing completion and data quality after each. Keep the final command
@@ -405,8 +427,8 @@ required columns and filters dates and DTE to the largest target plus
 tolerance. It sorts one yearly partition at a time with two threads, a
 768 MB database memory setting and temporary spill space under the external
 stage directory. Python fetches 4,096 rows at a time and shares the daily
-chain across strategies. Period closes, statements, ledgers and selected
-diagnostics remain in memory. Budget extra RAM beyond DuckDB's setting and
+chain across strategies. Period closes, statements, ledgers, valuation
+series and selected diagnostics remain in memory. Budget extra RAM beyond DuckDB's setting and
 disk for spill and private JSON. Optional repeated rate lookups and quadratic
 CRR inversion can dominate time. Measure the smoke run locally. Full-scale
 runtime, memory use and historical coverage have not been measured.
@@ -424,11 +446,25 @@ resolved settings, periods and reproducibility metadata. Within each stage:
 | `sessions.jsonl` | Day, close, active trigger names, EWMA, historical SD, chain count, missing flags and exclusions by reason |
 | `complete.json` | Written last. Experiment digest, period, session and observation counts, per-strategy limitations, warnings, assumed fills, rejected orders, open positions and missing valuations |
 | `<strategy>/initial.json` | Cash and equity before the first observation |
-| `<strategy>/daily.jsonl` | End-of-day cash, realized and unrealized PnL, equity, positions with terms, signed quantities and basis, marks, margin, capital used, free cash, breach and issues |
+| `<strategy>/daily.jsonl` | Unchanged official statement with strict equity, cash, realized and unrealized PnL, positions, basis, marks, capital controls and issues |
+| `<strategy>/valuations.jsonl` | One matching day per official row. Each named policy contains equity, unrealized PnL, marks and mark issues. Shared option inputs record observation date, bid, ask and quote condition for each option used. |
 | `<strategy>/ledger.jsonl` | Transactions with day, instrument, action, quantity, per-unit execution or settlement price, fee, assumed size, cash change and embedded slippage cost |
 | `<strategy>/orders.jsonl` | Submitted legs and shares, signal and attempt dates, rejection reason or fills. Repeated fill details are references for audit, not additional transactions |
 | `<strategy>/selection.jsonl` | Failed selections, suppressed signals and each residual calendar session with far option ID and signed quantity |
 | `<strategy>/diagnostics.jsonl` | Entry selection observations by date and option ID, vendor IV and optional independent pricing, IV status and flags |
+
+Select one policy ID explicitly for the entire comparison. In Python,
+`outcome.equity_series("indicative_midpoint")` returns ordered dates and
+Decimal values including any gaps. Unknown IDs raise an error. In an
+export, read `row["policies"][policy_id]["equity"]` from `valuations.jsonl`.
+Join `option_inputs` to the same day's positions by option ID for contract
+terms and quantities. Key 0 uses the official stock mark. Keep these quote
+inputs private with the other replay outputs.
+
+`experiment.json` names `official_valuation` and describes each method in
+`valuation_policies`. The per-strategy `missing_equity_by_policy` counts
+null days separately in `complete.json`. The existing `missing_equity`,
+valuation audit and incomplete valuation warning refer to strict equity.
 
 Use `ledger.jsonl` alone for cash flows. Slippage is already in fill prices.
 For a complete sequence of marks, use adjacent equity ratios minus one,
@@ -461,7 +497,10 @@ $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("options-pytest-" + [gui
 python -m pytest -q -rs tests --basetemp "$scratch"
 ```
 
-**330 passed, one licensed test skipped.** The 25 valuation audit cases
+**342 passed, one licensed test skipped.** Synthetic cases verify the
+three series, daily reconciliation, identical strict accounting, missing
+inputs, settlement, capital rejection and the exported policy counts.
+The 25 original valuation audit cases
 cover execution equivalence, signed marks, invalid or absent observations,
 independent position and day counts, filtered rows, projected capital
 checks and settlement priority. The 24 calendar regressions
@@ -492,9 +531,9 @@ premium as a locked synthetic quote, keeps the entry spot unchanged and
 matches the exit payoff. V2 PnL agrees with 100 times V1 per-share PnL.
 Live timing, spreads, listed strikes and capital can cause divergence.
 
-The corrected engine is ready for a separately authorized historical smoke test.
+Run historical verification separately in an authorized environment.
 Before drawing historical conclusions, verify licensed coverage, settlement
 codes and levels, dividend and assignment treatment, actual deliverables,
 calendar and close timing, cash requirements and the practical effect of
-execution assumptions. No historical strategy performance, optimization,
-visualizations or Phase 5 portfolio analytics were produced.
+execution assumptions. This repository reports no V2 historical strategy
+performance. Optimization, visualizations and Phase 5 analytics remain out of scope.
