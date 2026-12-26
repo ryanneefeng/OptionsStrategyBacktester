@@ -47,9 +47,13 @@ Positive leg quantities buy and negative quantities sell. Specify `"open"` or
   must provide trustworthy observation dates, complete terms and causal inputs.
   A quote's observation date differs from the last trade date.
 - Only PM expiry is supported. Supply a final underlying level keyed by ID on
-  expiry. Intrinsic value settles immediately without fees. At or out of the
-  money the contract expires worthless. An ordinary close never substitutes
-  for a final level. No trading is permitted on or after expiry.
+  the valuation session. This defaults to contractual expiry for same-day
+  terms. [Historical replay](phase-4.md#historical-expiration-calendar) supplies
+  the verified session and explicitly maps the underlying close to a proxy
+  level. The engine itself requires the final level. Intrinsic value settles
+  without fees after order processing. At or out of the money the contract
+  expires worthless. Trades must respect the last trading day and precede
+  the valuation close.
 - Physical contracts require `physical_cash_proxy=True`. In-the-money longs
   exercise and shorts receive assignment at intrinsic value in cash. There is
   no stock delivery, early exercise model or pin-risk model. An early notice,

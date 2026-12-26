@@ -2,9 +2,10 @@
 
 import json
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
+import exchange_calendars as xc
 import pandas as pd
 import pytest
 
@@ -16,15 +17,17 @@ from src.replay.selection import Unavailable, select
 from src.replay.strategies import STRATEGIES, Signals, signals
 
 DAY = date(2024, 6, 3)
+SESSIONS = list(xc.get_calendar("XNYS", start="2023-06-01", end="2024-08-01").sessions.date)
+START = SESSIONS.index(DAY)
 
 
 def day(i):
-    return DAY + timedelta(days=i)
+    return SESSIONS[START + i]
 
 
 def config(*names, **changes):
     base = dict(pm_code="fixture", american_convention="expiry_close_cash_no_early",
-                strategies=names or tuple(STRATEGIES), near_days=3, far_days=6,
+                strategies=names or tuple(STRATEGIES), near_days=3, far_days=8,
                 tolerance_days=0, commission=1, assume_unknown_size=True, stock_close_proxy=True)
     return Settings(**dict(base, **changes))
 
@@ -42,8 +45,9 @@ def frame(i, *, spot=100, quotes=None, active=()):
 
 
 def simulate(settings, data, **kwargs):
-    schedule = {f.session.day: f.session.day + timedelta(days=1) for f in data}
-    return run_period(settings, iter(data), schedule, {day(i) for i in range(30)}, **kwargs)
+    following = dict(zip(SESSIONS, SESSIONS[1:]))
+    schedule = {f.session.day: following[f.session.day] for f in data}
+    return run_period(settings, iter(data), schedule, set(SESSIONS), **kwargs)
 
 
 # Independent expected IDs, signed quantities (zero is shares) and dollar outcomes.
@@ -76,7 +80,7 @@ def test_real_signal_to_final_cash(name):
     prices = history(trigger)
     start = 1 - len(prices)
     series = pd.Series(prices + [100., 100., 110.],
-                       index=pd.date_range(day(start), day(3)))
+                       index=pd.DatetimeIndex(SESSIONS[START + start:START + 4]))
     rows = signals(series)
     assert trigger in rows[DAY].active
     data = [Frame(Session(d, chain((d - DAY).days) if d >= DAY else (),
@@ -135,10 +139,10 @@ def test_atomic_rejections(bad):
 
 def test_repeated_entries_sizing_slippage_and_overlap():
     name = "long_call"
-    cfg = config(name, lots=2, hold_sessions=1, slippage=".10", tolerance_days=1)
+    cfg = config(name, lots=2, hold_sessions=1, slippage=".10", near_days=4, tolerance_days=1)
     data = []
     for i in range(6):
-        listed = Contract(1 if i < 3 else 2, 105, day(4 if i < 3 else 7), "C")
+        listed = Contract(1 if i < 3 else 2, 105, day(4 if i < 3 else 6), "C")
         data.append(frame(i, quotes=(Quote(listed, day(i), 1, 2),), active=("golden",)))
     out = simulate(cfg, data)[name]
     assert [t.day for t in out.result.transactions] == [day(i) for i in (1, 2, 4, 5)]
@@ -215,7 +219,8 @@ def test_stock_proxy_requires_consent_cash_and_observable_close():
 
 
 def test_features_and_orders_have_no_future_input():
-    prices = pd.Series(history("golden") + [200., 80.], index=pd.date_range(day(-200), day(2)))
+    prices = pd.Series(history("golden") + [200., 80.],
+                       index=pd.DatetimeIndex(SESSIONS[START - 200:START + 3]))
     before = signals(prices.iloc[:-2])
     assert before == {d: s for d, s in signals(prices).items() if d <= DAY}
     name = "long_call"
@@ -243,7 +248,7 @@ def test_frictionless_v1_equivalence_with_identical_premium_and_payoff():
     from strategies.call_strategies import run_long_call
 
     closes = pd.DataFrame({"SPY": history("golden") + [100., 100., 110.]},
-                          index=pd.date_range(day(-200), day(3)))
+                          index=pd.DatetimeIndex(SESSIONS[START - 200:START + 4]))
     v1 = run_long_call(closes, hold_days=3, cost_per_leg=0)
     assert len(v1) == 1
     row = v1.iloc[0]
@@ -266,7 +271,7 @@ def test_incompatible_listing_never_substituted(term):
 
 
 def test_explicit_stock_exit_is_atomic_and_missing_mark_is_not_filled():
-    cfg = config("collar", hold_sessions=1, near_days=6, far_days=9)
+    cfg = config("collar", hold_sessions=1, near_days=8, far_days=11)
     data = [frame(i, quotes=chain(i, expiry=6), spot=None if i == 2 else 100,
                   active=("above",)) for i in range(4)]
     out = simulate(cfg, data)["collar"]

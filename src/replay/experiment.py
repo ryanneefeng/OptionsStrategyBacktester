@@ -5,11 +5,12 @@ from datetime import date
 from typing import Iterable
 
 from src.engine import Engine, Leg, Order, Session
+from src.engine.expiry import UnsupportedExpiry, is_spy_session
 from src.engine.simulation import Replay, Result
 from src.pricing.market import Analysis, Observation, analyze
 
 from .config import Settings
-from .selection import Unavailable, select
+from .selection import Unavailable, reference_for_listing, select
 from .strategies import STRATEGIES, Signals
 
 
@@ -50,13 +51,13 @@ class Manager:
                 self.entry_index = index
             if active:
                 self.events.append(dict(day=session.day, reason="overlap suppressed"))
-            if any(p.contract.expiry <= session.day for p in positions.values()):
+            if any(p.contract.reference_day <= session.day for p in positions.values()):
                 self.warnings.add("unresolved settlement")
                 return ()
             options = [p for key, p in positions.items() if key]
             if not options:
                 raise ArithmeticError("Unpaired shares")
-            first = min(p.contract.expiry for p in options)
+            first = min(p.contract.reference_day for p in options)
             hold = self.settings.hold_sessions
             closing = hold is not None and index + 1 - self.entry_index >= hold
             if self.strategy.calendar and len(options) == 1:
@@ -70,7 +71,7 @@ class Manager:
             if next_day == first:
                 if not self.strategy.calendar or len(options) == 1:
                     return ()  # natural expiry
-                options = [p for p in options if p.contract.expiry > first]
+                options = [p for p in options if p.contract.reference_day > first]
                 closing = True
             if closing:
                 legs = tuple(Leg(p.contract.option_id, -p.quantity, "close") for p in options)
@@ -104,6 +105,26 @@ def _diagnostics(frame, order, settings, rate_lookup):
                           dividend=settings.diagnostic_yield, volatility=frame.signal.ewma)
 
 
+def _resolve_frame(frame):
+    """Bind missing Saturday terms for in-memory chains that bypass Phase 1."""
+    session = frame.session
+    replacements = {}
+    for quote in session.quotes:
+        c = quote.contract
+        if c.expiry.weekday() != 5 or (c.valuation_date and c.last_trading_day):
+            continue
+        try:
+            reference = reference_for_listing(c)
+        except UnsupportedExpiry:
+            continue  # selection records the precise exclusion
+        terms = replace(c, last_trading_day=reference, valuation_date=reference)
+        replacements[c.option_id] = replace(quote, contract=terms)
+    if not replacements:
+        return frame
+    quotes = tuple(replacements.get(q.contract.option_id, q) for q in session.quotes)
+    return replace(frame, session=replace(session, quotes=quotes))
+
+
 def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date, date],
                exchange_dates: set[date], rate_lookup=None) -> dict[str, Outcome]:
     """Schedule maps every expected day to its next scheduled session, even at cutoff."""
@@ -117,8 +138,10 @@ def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date,
     diagnostics = {name: [] for name in books}
     previous_next = None
     for index, ((day, next_day), frame) in enumerate(zip(schedule.items(), frames, strict=True)):
+        frame = _resolve_frame(frame)
         base = frame.session
         if (base.day != day or frame.signal.day != day or next_day <= day
+                or day not in exchange_dates or not is_spy_session(day) or not is_spy_session(next_day)
                 or (previous_next is not None and day != previous_next)):
             raise ValueError("Session, signal or schedule mismatch")
         if base.settlements:
@@ -126,9 +149,9 @@ def run_period(settings: Settings, frames: Iterable[Frame], schedule: dict[date,
         previous_next = next_day
         for name, book in books.items():
             session = base
-            # Explicit expiry-only convention. A missing close stays unresolved.
+            # Explicit reference-close convention. A missing close stays unresolved.
             levels = {key: base.underlying_close for key, p in book.portfolio.positions.items()
-                      if key and p.contract.expiry == day and base.underlying_close is not None}
+                      if key and p.contract.reference_day == day and base.underlying_close is not None}
             if levels:
                 session = replace(base, settlements=levels)
             manager = managers[name]

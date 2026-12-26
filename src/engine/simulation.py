@@ -147,7 +147,7 @@ class Replay:
         for key in session.settlements:
             contract = referenced.get(key) or (
                 session.chain[key].contract if key in session.chain else None)
-            if contract is None or contract.expiry != session.day:
+            if contract is None or contract.reference_day != session.day:
                 raise ValueError(f"{key}: unexpected settlement date or ID")
 
         # A notice or missing final level cannot be fixed using a later price.
@@ -158,7 +158,7 @@ class Replay:
         # Each prior-close basket gets one attempt at this close, in submission order.
         # Do not use final levels or release collateral before the closing auction.
         due = [p for p in portfolio.positions.values()
-               if p.contract.expiry <= session.day and p.contract.option_id not in blocked]
+               if p.contract.reference_day <= session.day and p.contract.option_id not in blocked]
         consumed = {}
         for order in self.pending:
             try:

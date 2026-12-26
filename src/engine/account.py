@@ -27,22 +27,27 @@ class Fill:
 
     def __post_init__(self):
         check_day(self.day)
+        if self.day.weekday() >= 5:
+            raise ValueError("No weekend trades or PM cash events")
         object.__setattr__(self, "price", number(self.price))
         object.__setattr__(self, "fee", number(self.fee))
         if type(self.quantity) is not int or not self.quantity:
             raise ValueError("Invalid transaction quantity")
         if self.price < 0 or self.fee < 0:
             raise ValueError("Invalid transaction price or fee")
+        reference = self.contract.reference_day
         if self.action in ("open", "close"):
-            if self.price == 0 or self.day >= self.contract.expiry:
+            if (self.price == 0 or self.day >= reference
+                    or (isinstance(self.contract, Contract) and self.contract.last_trading_day
+                        and self.day > self.contract.last_trading_day)):
                 raise ValueError("Invalid trade price or date")
         elif isinstance(self.contract, ShareLot):
-            if self.action != "sell_shares" or self.day != self.contract.expiry:
+            if self.action != "sell_shares" or self.day != reference:
                 raise ValueError("Invalid share liquidation")
         elif self.action not in ("cash_settle", "expire", "exercise_proxy", "assignment_proxy"):
             raise ValueError("Unknown transaction action")
-        elif self.day != self.contract.expiry:
-            raise ValueError("Settlement outside expiry")
+        elif self.day != reference:
+            raise ValueError("Settlement outside valuation session")
 
     @property
     def cash_change(self) -> Decimal:

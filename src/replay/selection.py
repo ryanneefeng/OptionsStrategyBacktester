@@ -4,7 +4,8 @@ from collections import Counter, defaultdict
 from datetime import date
 from itertools import product
 
-from src.engine import Leg, Order, Session
+from src.engine import Contract, Leg, Order, Session
+from src.engine.expiry import UnsupportedExpiry, spy_pm_reference
 
 from .config import Settings
 from .strategies import Strategy
@@ -12,6 +13,18 @@ from .strategies import Strategy
 
 class Unavailable(ValueError):
     """An intention could not be constructed from this session."""
+
+
+def reference_for_listing(c: Contract) -> date:
+    """Validate supplied cutoffs against the standard terms supported by replay."""
+    if c.multiplier != 100 or c.settlement != "physical" or c.exercise != "A" or c.timing != "PM":
+        raise UnsupportedExpiry("incompatible terms")
+    reference = spy_pm_reference(c.expiry)
+    if c.valuation_date not in (None, reference):
+        raise UnsupportedExpiry("inconsistent PM valuation date")
+    if c.last_trading_day not in (None, reference):
+        raise UnsupportedExpiry("unsupported last trading day for standard PM terms")
+    return reference
 
 
 def _strikes(strategy, books, spot, tolerance):
@@ -55,41 +68,52 @@ def select(strategy: Strategy, session: Session, settings: Settings,
         raise Unavailable("missing underlying")
     rejected = Counter()
     chain = defaultdict(dict)
-    expiries = set()
+    # Group and rank by the original legal expiration. Different legal dates
+    # can share a reference close, which cannot form a calendar spread.
+    references = {}
     for quote in session.quotes:
         c = quote.contract
         reason = quote.problem(session.day)
-        if not reason and (c.multiplier != 100 or c.settlement != "physical"
-                           or c.exercise != "A" or c.timing != "PM"):
-            reason = "incompatible terms"
-        if not reason and (c.expiry <= next_day or c.expiry not in exchange_dates
-                           or (c.last_trading_day and c.last_trading_day < next_day)):
-            reason = "unsupported expiry"
+        if not reason:
+            try:
+                reference = reference_for_listing(c)
+            except UnsupportedExpiry as exc:
+                reason = str(exc)
+            else:
+                if reference not in exchange_dates:
+                    reason = "PM reference session absent from exchange calendar"
+                elif reference <= next_day:
+                    reason = "next execution at or after PM valuation cutoff"
         if not reason and not settings.quality(quote):
             reason = "quote quality"
         if reason:
             rejected[reason] += 1
             continue
-        expiries.add(c.expiry)
+        references[c.expiry] = reference
         book = chain[c.expiry, c.right]
         if c.strike not in book or c.option_id < book[c.strike]:
             book[c.strike] = c.option_id
-    if not expiries:
+    if not references:
         raise Unavailable(f"no eligible contracts: {dict(sorted(rejected.items()))}")
 
     def tenors(target):
         return sorted((abs((expiry - session.day).days - target), expiry)
-                      for expiry in expiries
+                      for expiry in references
                       if abs((expiry - session.day).days - target) <= settings.tolerance_days)
 
     near = tenors(settings.near_days)
     if strategy.calendar:
+        far = tenors(settings.far_days)
         pairs = sorted((a+b, left, right) for a, left in near
-                       for b, right in tenors(settings.far_days) if left < right)
+                       for b, right in far
+                       if left < right and references[left] < references[right])
+        if not pairs and near and far:
+            raise Unavailable("calendar requires strictly increasing expirations and PM reference dates")
     else:
         pairs = [(distance, expiry, expiry) for distance, expiry in near]
     if not pairs:
-        raise Unavailable("no eligible expiration within tolerance")
+        detail = f" (exclusions {dict(sorted(rejected.items()))})" if rejected else ""
+        raise Unavailable(f"no eligible expiration within tolerance{detail}")
     for _, first, last in pairs:
         books = [chain[first if i == 0 else last, right]
                  for i, (right, _, _) in enumerate(strategy.legs)]

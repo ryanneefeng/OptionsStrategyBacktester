@@ -5,7 +5,7 @@
 
 **All performance figures and charts in this README, [ANALYSIS.md](ANALYSIS.md)
 and `results/` are legacy V1 results.** V1 used Yahoo Finance closes and modeled
-premiums. No V2 performance results have been generated.
+premiums. No V2 performance results are reported here.
 
 ## V2 data infrastructure
 
@@ -40,8 +40,10 @@ portfolios with next-session execution, explicit assignment and stock
 conventions, and chronological development, validation and holdout runs.
 The [smoke configuration](configs/phase-4-smoke.json) and
 [full configuration](configs/phase-4.json) enable assumed quote-only fills.
-Only synthetic cases have been tested. Run licensed experiments separately
-in an authorized environment with external input and output directories.
+**Regenerate all pre-correction historical results before comparing performance.**
+The [expiration-calendar correction](docs/phase-4.md#historical-expiration-calendar)
+has been verified with synthetic inputs only. Run licensed experiments separately
+in an authorized environment with fresh external output directories.
 
 ## Legacy V1 baseline
 

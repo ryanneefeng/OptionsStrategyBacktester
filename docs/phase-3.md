@@ -48,7 +48,7 @@ ewma = ewma_volatility(prices, decay=.94, **settings)
 | --- | --- |
 | `right` | `"C"` call or `"P"` put, one right per invocation |
 | `spot`, `strike` | Positive USD/share on the same share basis |
-| `years` | Nonnegative calendar years, ACT/365 fixed. EOD uses calendar days to expiry divided by 365 |
+| `years` | Nonnegative calendar years, ACT/365 fixed. EOD uses calendar days to the PM valuation close divided by 365 |
 | `rate`, `dividend_yield` | Explicit continuously compounded annual decimals, flat through maturity. Use 0.05 for 5%. Negative values are supported |
 | `volatility`, IV, historical estimates | Nonnegative annual decimal volatility, 0.20 for 20% |
 | Premium, bounds, residual | USD/share, unrounded float for models. Only accounting applies the contract multiplier |
@@ -177,8 +177,11 @@ retrospectively adjusted level with an unadjusted listed strike.
 mapping with Python dates and native scalar types. It checks SPY SECID, standard
 size and settlement flags, exercise style, DTE and quote eligibility. Supply
 an independently verified PM code for `am_settlement`. The adapter assumes
-standard physical delivery and uses `strike` directly. Verify last trading
-dates and deliverables separately before replay. Unknown timing, nonstandard
+standard physical delivery and uses `strike` directly. The
+[SPY expiration calendar](phase-4.md#historical-expiration-calendar) preserves
+contractual DTE and sets the last trading session and PM valuation date.
+The rate lookup and model horizon both end at that valuation close. Verify
+deliverables separately before replay. Unknown timing, nonstandard
 contracts, inconsistent rows or nonfinite sides require explicit review.
 No displayed sizes are inferred.
 

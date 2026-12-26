@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Literal, Protocol
 
 from src.engine import Contract, Quote, Session
+from src.engine.expiry import UnsupportedExpiry, is_spy_session, spy_pm_reference
 from src.engine.market import check_day
 
 from .implied import IVResult, implied_volatility
@@ -40,10 +41,19 @@ def from_phase1(row: Mapping, *, pm_code: str) -> Observation:
             or row["am_settlement"] != pm_code):
         raise ValueError("Unsupported contract or unverified settlement timing")
     check_day(row["date"])
+    check_day(row["exdate"])
+    if row["exdate"].weekday() == 5 and row["exercise_style"] != "A":
+        raise UnsupportedExpiry("Saturday convention requires standard American SPY terms")
+    reference = spy_pm_reference(row["exdate"])
     contract = Contract(row["optionid"], row["strike"], row["exdate"], row["cp_flag"],
-                        multiplier=row["contract_size"], exercise=row["exercise_style"])
+                        multiplier=row["contract_size"], exercise=row["exercise_style"],
+                        last_trading_day=reference, valuation_date=reference)
     if row["date"] > contract.expiry or row["dte"] != (contract.expiry - row["date"]).days:
         raise ValueError("Inconsistent calendar tenor")
+    if row["date"] > reference:
+        raise UnsupportedExpiry("observation after final PM session")
+    if not is_spy_session(row["date"]):
+        raise ValueError("Observation outside an exchange session")
     # Retain crossed, zero and missing sides. Nonfinite sides cannot be represented
     # by Phase 2 Decimal prices and must not be imported as executable quotes.
     quote = Quote(contract, row["date"], row["best_bid"], row["best_offer"])
@@ -77,7 +87,8 @@ def analyze(session: Session, observation: Observation, *, side: Literal["bid", 
     c = quote.contract
     if session.chain.get(c.option_id) != quote or quote.observed != session.day:
         raise ValueError("Expected matching current observation")
-    if c.exercise not in ("E", "A") or c.timing != "PM" or session.day > c.expiry:
+    if (c.exercise not in ("E", "A") or c.timing != "PM" or session.day > c.reference_day
+            or c.reference_day.weekday() >= 5):
         raise ValueError("Unsupported or expired contract")
     if side not in ("bid", "ask", "mid"):
         raise ValueError("Select bid, ask or mid")
@@ -88,7 +99,8 @@ def analyze(session: Session, observation: Observation, *, side: Literal["bid", 
     if not problem:
         observed = {"bid": quote.bid, "ask": quote.ask, "mid": (quote.bid + quote.ask) / 2}[side]
 
-    days = (c.expiry - session.day).days
+    # Economic time ends at the observable PM payoff, including the rate tenor.
+    days = (c.reference_day - session.day).days
     curve = rate_lookup(session.day, days) if days else None
     if curve is not None:
         check_day(curve.curve_date)

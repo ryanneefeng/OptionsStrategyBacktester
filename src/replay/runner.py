@@ -48,13 +48,15 @@ def _manifest(settings, periods, dataset):
         for module in sorted((ROOT / "src" / package).glob("*.py")):
             code.update(module.name.encode())
             code.update(module.read_bytes())
-    return dict(schema=1, settings=settings, periods=periods, code_sha256=code.hexdigest(),
+    return dict(schema=2, settings=settings, periods=periods, code_sha256=code.hexdigest(),
                 snapshot_manifest_sha256=hashlib.sha256((dataset / "manifest.json").read_bytes()).hexdigest(),
                 python=platform.python_version(),
                 packages={p: version(p) for p in ("duckdb", "exchange-calendars", "numpy", "pandas")},
                 assumptions=["independent SPY portfolios", "raw closes, no dividend income",
                              "next EOD attempt", "gross short strike collateral, no offsets",
-                             "no early exercise or assignment", "expiry close cash proxy",
+                             "no early exercise or assignment", "PM reference close cash proxy",
+                             "contractual DTE selection, XNYS reference close for pricing and settlement",
+                             "proxy proceeds available only after reference close execution",
                              "no overlap", "fresh capital and indicators each period"])
 
 

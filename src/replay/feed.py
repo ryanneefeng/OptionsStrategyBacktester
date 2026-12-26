@@ -12,6 +12,7 @@ import exchange_calendars as xc
 import pandas as pd
 
 from src.engine import Session
+from src.engine.expiry import UnsupportedExpiry
 from src.pricing.market import from_phase1
 
 from .experiment import Frame
@@ -53,7 +54,11 @@ def _chain(rows, settings):
         elif any(x is not None and not isfinite(x) for x in (row["best_bid"], row["best_offer"])):
             excluded["nonfinite side"] += 1
         else:
-            obs = from_phase1(row, pm_code=settings.pm_code)
+            try:
+                obs = from_phase1(row, pm_code=settings.pm_code)
+            except UnsupportedExpiry as exc:
+                excluded[str(exc)] += 1
+                continue
             quotes.append(obs.quote)
             vendor[row["optionid"]] = obs.vendor_iv
             problem = obs.quote.problem(row["date"])

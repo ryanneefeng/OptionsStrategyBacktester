@@ -1,5 +1,14 @@
 # Phase 4 · Historical strategy migration
 
+**All historical results generated before the expiration-calendar correction
+are invalid for comparative performance analysis.** Requiring a session on
+the legal expiration date excluded valid Saturday listings. This could leave
+no eligible tenor, change which contract won, or produce zero transactions.
+Regenerate in fresh directories with the corrected engine before comparing
+any strategies or stages. Keep old runs separate. The schema 2 manifest
+records the date conventions and changes the frozen experiment digest.
+The correction was tested only on generated inputs.
+
 ## Audit at 2ae077b
 
 The starting suite passed 228 tests with one licensed test skipped. V1 remains
@@ -92,17 +101,15 @@ runs all names in the table. For a subset add e.g.
   This simplified rule cannot bound naked call losses. No interest, taxes,
   stock borrowing, short stock, broker margin calls or forced liquidation.
   Subsequent breaches are flagged.
-- Signal-day targets are `near_days=30` and `far_days=60` **calendar days**.
-  Require expiry after the next scheduled close and on an exchange session.
-  No guessed Saturday-to-Friday conversions, adjusted deliverables or AM
-  settlements. The adapter requires standard size 100, `ss_flag="0"`,
-  American exercise and the operator-verified PM code. Last trade dates
-  are not last permissible trading dates. Different trading cutoffs need
-  separate input and handling. The calendar is assumed known in advance,
-  including closures represented in the installed calendar.
+- Signal-day targets are `near_days=30` and `far_days=60` **calendar days
+  to contractual expiration**. Require the next scheduled execution to
+  precede the PM reference close. The adapter requires standard size 100,
+  `ss_flag="0"`, American exercise and the operator-verified PM code.
+  Adjusted deliverables and AM settlements remain unsupported.
 - Search expirations within `tolerance_days=7` by smallest absolute error,
   earlier date first. Calendars minimize summed error with near strictly
-  before far, then prefer earlier near and far dates. Use the first complete
+  before far in both expiration and reference dates, then prefer earlier
+  near and far dates. Use the first complete
   basket. Each leg must be within `strike_tolerance=0.02` times spot of
   its target. Use normalized `strike` in USD/share without rescaling.
   Straddles and calendars require an identical strike, nearest spot.
@@ -134,11 +141,43 @@ runs all names in the table. For a subset add e.g.
   This is a price-only proxy. Disabling it marks both strategies unsupported
   and prevents opening uncovered substitutes. No other strategy buys stock.
 
+### Historical expiration calendar
+
+The [OCC By-Laws, Article I, Expiration Date](https://www.theocc.com/getcontentasset/3309eceb-56cf-48fc-b3b3-498669a24572/dfc3d011-8f63-43f6-9ed8-4b444333a1d0/occ_bylaws.pdf#page=25)
+and [SEC Release 34-69772](https://www.sec.gov/files/rules/sro/occ/2013/34-69772.pdf)
+describe the transition from Saturday to Friday for standard monthly
+options, including exceptions for outstanding series. The replay distinguishes
+three dates for its supported physical SPY PM contracts.
+
+| Field | Use |
+| --- | --- |
+| `expiry` | Original Phase 1 `exdate`. Preserve the option ID, contract grouping and raw calendar DTE for the feed filter, tenor ranking and tolerance. |
+| `last_trading_day` | Last eligible exchange session under the contract terms. An observed last trade or a gap in the chain cannot establish this date. |
+| `valuation_date` | Session whose underlying close determines the simulated payoff. For supported SPY PM terms this coincides with the last trading session. Pricing, IV and the prior curve tenor use calendar days to this close, with ACT/365F and zero time at the close. |
+
+The resolver uses the full XNYS session schedule from `exchange_calendars`,
+independent of quote availability and evaluation boundaries. A listed weekday
+must itself be a session. For expirations before February 1, 2015, accept
+the Saturday immediately following the third Friday and take the last
+session on or before that Friday. For example, April 19, 2014 uses Thursday,
+April 17 because Good Friday was closed, as documented in
+[Cboe IC14-016](https://cdn.cboe.com/resources/regulation/circulars/general/IC-CBOE-2014-016.pdf#page=1).
+After the transition the verified SPY exception is December 19, 2015,
+with a December 18 close. See the [MIAX listing alert](https://www.miaxglobal.com/alert/2013/09/19/miax-listing-alert-option-industry-expiration-date-move-saturday-friday)
+and [Cboe RG13-118](https://res-certification.cboe.com/resources/regulation/circulars/regulatory/RG13-118.pdf#page=3).
+
+XNYS is the project's session proxy. It assumes the installed schedule,
+including closures, is known in advance. It does not model intraday cutoffs,
+venue differences or special settlement terms. Sundays, off-cycle Saturdays,
+unverified grandfathered dates and weekday closures have separate exclusion
+reasons in `sessions.jsonl`. Selection also rejects inconsistent terms and
+missing reference sessions. No canonical dates are rewritten.
+
 ### Exit, assignment and valuation limits
 
-`hold_sessions=null` follows the selected listed expiry rather than forcing
-intrinsic on V1's thirtieth future trading row. The calendar schedules a sale
-of the far call at the bid on near expiry by submitting one session earlier.
+`hold_sessions=null` follows the selected contract's PM reference close.
+The calendar schedules a sale of the far call at the bid on the near
+reference session by submitting one session earlier.
 The near option expires separately. If the sale fails, mandatory near expiry
 still occurs. The remaining far call is explicitly flagged, marked and
 offered for sale again on subsequent sessions until sold or expired.
@@ -147,13 +186,20 @@ Treat a missed calendar exit as a deviation requiring review.
 A positive `hold_sessions=N` is a **separate early-close experiment**.
 Submit the closing basket for the Nth session after the actual entry fill.
 Retry failed closes with fresh orders while possible. Natural expiry takes
-precedence. The engine cannot trade expiring options on expiry day. A missing
+precedence. The EOD engine excludes trades in an expiring option at its
+final close, even if the exchange allowed trading earlier that day. A missing
 leg rejects the entire submitted basket. Mandatory settlements are not orders.
 
 The runner requires `american_convention="expiry_close_cash_no_early"`.
-Use only the underlying close on the exact expiry session as a proxy final
-level. Resolve ITM physical options in cash at intrinsic and expire others
-worthless. A missing level leaves an unresolved position and unknown equity.
+Use only the unadjusted underlying close on the exact reference session.
+This **simulation proxy** resolves ITM physical options in cash at intrinsic,
+expires others worthless and liquidates companion shares at the same close.
+Pending orders run first. Opening trades are blocked on a portfolio's
+settlement close. Proxy cash and released collateral enter the closing
+statement and can support later sessions only. There is no Saturday trading
+or cash event, and the ledger makes no claim about actual clearing or broker
+availability. A missing close leaves exposure unresolved, collateral reserved
+and equity unknown. Neither an earlier mark nor a future price can replace it.
 There is no delivery, pin risk, intraday path, early exercise or assignment
 model. An explicit early notice in a synthetic stream locks the affected
 holding for review. Phase 1 provides no such notifications. Ex-dividend
@@ -190,7 +236,7 @@ For optional **selection-time** midpoint diagnostics replace the null
 `diagnostic_yield` with an independently justified prior assumption, for
 example `{"known_on":"2004-12-01","decimal":0.02}` for a synthetic scenario.
 The date must precede development. Phase 1 `zero_rate` uses a strictly prior
-curve at the observed calendar tenor. Phase 3 prices at current EWMA and
+curve at the calendar tenor to the PM reference close. Phase 3 prices at current EWMA and
 reports independent midpoint IV status alongside vendor IV. Unavailable
 rates do not supply a price. The default records vendor IV and sides and
 leaves model diagnostics disabled. No diagnostic, midpoint or theoretical
@@ -249,7 +295,7 @@ requirements files. Supply these PowerShell environment variables locally.
 ```powershell
 python -m pip install -r requirements.txt -r requirements-ivydb.txt
 $feed = @("--dataset", $env:IVYDB_ROOT, "--pm-code", $env:SPY_PM_CODE)
-$smoke = Join-Path $env:REPLAY_ROOT "smoke"
+$smoke = Join-Path $env:REPLAY_ROOT "smoke-calendar-v2"
 python -m src.replay @feed --config configs/phase-4-smoke.json --output $smoke --stage development
 Get-Content (Join-Path $smoke "development/complete.json")
 ```
@@ -265,7 +311,7 @@ reviewing completion and data quality after each. Keep the final command
 reserved for the locked holdout evaluation.
 
 ```powershell
-$full = Join-Path $env:REPLAY_ROOT "baseline"
+$full = Join-Path $env:REPLAY_ROOT "baseline-calendar-v2"
 $plan = @("--config", "configs/phase-4.json", "--output", $full)
 python -m src.replay @feed @plan --stage development
 python -m src.replay @feed @plan --stage validation
@@ -320,9 +366,28 @@ residual calendar legs, no-trade periods and boundary positions first.
 
 ## Validation and readiness
 
-Run `python -m pytest -q -rs tests`. After review **281 passed, one
-licensed test skipped**. All 53 new tests use generated inputs. The twelve
-strategy cases generate closing histories that activate the actual triggers
+Run `python -m pytest -q -rs` from the repository root. Default discovery
+is scoped to `tests` and excludes `data` and `results` via `pytest.ini`.
+Leave the licensed test disabled. On Windows, if pytest cannot access its
+usual per-user scratch folder, use a fresh child of the system temp directory.
+If the whole temp root is restricted, use another writable external parent.
+Pytest clears an existing `--basetemp` target, so never point it at a shared
+folder, the repository, or an input or output directory.
+
+```powershell
+$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("options-pytest-" + [guid]::NewGuid().ToString("N"))
+python -m pytest -q -rs tests --basetemp "$scratch"
+```
+
+**305 passed, one licensed test skipped.** The 24 calendar regressions
+cover normal, holiday and grandfathered Saturdays,
+weekday expirations, rejected terms, pricing horizons, the tenor tolerance
+edge, missing and future prices, funded shares, spreads and cash timing.
+A generated Phase 1 partition reproduces the former zero-trade case with
+a June 21, 2014 straddle. Both legs open on May 23 and resolve on June 20.
+The synthetic ledger ends at USD 150,590 from USD 150,000 initial capital.
+
+The twelve strategy cases generate closing histories that activate the actual triggers
 and compare legs, sides, dates, fees, quantities and terminal cash with
 independent expectations. Further cases cover rejection, overlap, missing
 marks, early notices, calendar failure, current-only selection, repeated
@@ -342,7 +407,7 @@ premium as a locked synthetic quote, keeps the entry spot unchanged and
 matches the exit payoff. V2 PnL agrees with 100 times V1 per-share PnL.
 Live timing, spreads, listed strikes and capital can cause divergence.
 
-The records are ready for Phase 5 schema review and synthetic integration.
+The corrected engine is ready for a separately authorized historical smoke test.
 Before drawing historical conclusions, verify licensed coverage, settlement
 codes and levels, dividend and assignment treatment, actual deliverables,
 calendar and close timing, cash requirements and the practical effect of

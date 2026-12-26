@@ -21,6 +21,7 @@ def check_day(day):
 
 @dataclass(frozen=True)
 class Contract:
+    """Listed terms. Expiry is the legal date, even when the PM close is earlier."""
     option_id: int
     strike: Decimal
     expiry: date
@@ -30,6 +31,7 @@ class Contract:
     exercise: str = "A"
     timing: str = "PM"
     last_trading_day: date | None = None
+    valuation_date: date | None = None
 
     def __post_init__(self):
         check_day(self.expiry)
@@ -40,10 +42,19 @@ class Contract:
             raise ValueError("Invalid strike or option type")
         if type(self.multiplier) is not int or self.multiplier <= 0:
             raise ValueError("Missing or invalid contract multiplier")
+        if self.valuation_date is not None:
+            check_day(self.valuation_date)
+            if self.valuation_date > self.expiry:
+                raise ValueError("Valuation date follows contractual expiry")
         if self.last_trading_day is not None:
             check_day(self.last_trading_day)
-            if self.last_trading_day > self.expiry:
-                raise ValueError("Last trading date follows expiry")
+            if self.last_trading_day > self.reference_day:
+                raise ValueError("Last trading date follows valuation date")
+
+    @property
+    def reference_day(self) -> date:
+        """Phase 2 same-day default. Historical adapters supply explicit terms."""
+        return self.valuation_date or self.expiry
 
     def intrinsic(self, level: Decimal) -> Decimal:
         difference = level - self.strike
@@ -52,13 +63,25 @@ class Contract:
 
 @dataclass(frozen=True)
 class ShareLot:
-    """Funded underlying, liquidated at the companion options' expiry.
+    """Funded underlying, liquidated at the companion options' reference close.
 
     Portfolio key zero is reserved for shares and never indexes a listed quote.
     """
     expiry: date
+    valuation_date: date | None = None
     option_id: int = field(default=0, init=False)
     multiplier: int = field(default=1, init=False)
+
+    def __post_init__(self):
+        check_day(self.expiry)
+        if self.valuation_date is not None:
+            check_day(self.valuation_date)
+            if self.valuation_date > self.expiry:
+                raise ValueError("Share liquidation follows companion expiry")
+
+    @property
+    def reference_day(self) -> date:
+        return self.valuation_date or self.expiry
 
 
 @dataclass(frozen=True)
@@ -87,7 +110,7 @@ class Quote:
             return "missing side"
         if self.bid <= 0 or self.ask < self.bid:
             return "nonpositive or crossed quote"
-        if day > (self.contract.last_trading_day or self.contract.expiry):
+        if day > (self.contract.last_trading_day or self.contract.reference_day):
             return "past last trading day"
         return None
 

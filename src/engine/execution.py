@@ -35,9 +35,13 @@ class Execution:
             raise Rejected("physical delivery requires explicit cash proxy")
         if contract.settlement not in ("cash", "physical"):
             raise Rejected("unsupported settlement type")
+        if contract.reference_day.weekday() >= 5:
+            raise Rejected("weekend expiry requires a verified weekday reference close")
 
     def propose(self, order: Order, session: Session,
                 consumed: dict[tuple[int, bool], int]) -> tuple[Fill, ...]:
+        if session.day.weekday() >= 5:
+            raise Rejected("no weekend trading")
         fills = []
         for leg in order.legs:
             key = leg.option_id
@@ -47,7 +51,7 @@ class Execution:
                 raise Rejected(f"{key}: {problem}")
             contract = quote.contract
             self.check_contract(contract)
-            if session.day >= contract.expiry:
+            if session.day >= contract.reference_day:
                 raise Rejected(f"{key}: expiry cutoff")
             buying = leg.quantity > 0
             size = quote.ask_size if buying else quote.bid_size
@@ -65,10 +69,10 @@ class Execution:
         if order.shares:
             if not self.stock_close_proxy or session.underlying_close is None:
                 raise Rejected("stock close proxy unavailable")
-            expiries = {fill.contract.expiry for fill in fills}
+            expiries = {(fill.contract.expiry, fill.contract.reference_day) for fill in fills}
             if len(expiries) != 1:
                 raise Rejected("stock basket requires one liquidation date")
-            fills.append(Fill(session.day, ShareLot(expiries.pop()), order.shares,
+            fills.append(Fill(session.day, ShareLot(*expiries.pop()), order.shares,
                               order.legs[0].effect, session.underlying_close, assumed_size=True))
         if self.accept is not None:
             quotes = tuple(session.chain[leg.option_id] for leg in order.legs)
@@ -78,14 +82,14 @@ class Execution:
 
     def settle(self, position: Position, session: Session) -> Fill:
         contract = position.contract
+        if session.day != contract.reference_day:
+            raise Rejected("missing expiry session (valuation close)")
         if isinstance(contract, ShareLot):
             if not self.stock_close_proxy or session.underlying_close is None:
                 raise Rejected("missing stock liquidation price")
             return Fill(session.day, contract, -position.quantity, "sell_shares",
                         session.underlying_close, assumed_size=True)
         self.check_contract(contract)
-        if session.day != contract.expiry:
-            raise Rejected("missing expiry session")
         level = session.settlements.get(contract.option_id)
         if level is None:
             raise Rejected("missing final settlement level")
