@@ -25,6 +25,14 @@ information from earlier dates.
 Run `python -m pytest -q` for the offline suite. The licensed integration test
 requires a separate, explicit local opt-in with `--with-wrds`.
 
+## V2 execution and pricing
+
+The [Phase 2 engine](docs/phase-2.md) executes against observed quotes.
+[Phase 3](docs/phase-3.md) adds optional European BSM and European/American
+CRR prices, implied volatility diagnostics and trailing volatility estimates.
+The continuous-yield models still need discrete dividend support and validation
+before historical American-style SPY valuations can be relied on.
+
 ## Legacy V1 baseline
 
 V1 tests 12 options strategies across put, call, combined and implied-volatility
@@ -59,7 +67,9 @@ OptionsStrategyBacktester/
 │   ├── combined/
 │   └── iv/
 ├── src/
+│   ├── engine/
 │   ├── ivydb/
+│   ├── pricing/
 │   ├── main.py
 │   ├── core/
 │   │   ├── data_pipeline.py
