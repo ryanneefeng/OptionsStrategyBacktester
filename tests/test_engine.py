@@ -150,8 +150,8 @@ def test_atomic_vertical_open_and_close_one_ledger():
 
 @pytest.mark.parametrize("bad_leg, reason", [
     (None, "missing quote"), (quote(0, HIGH), "stale"),
-    (quote(1, HIGH, 0, 1), "nonpositive"), (quote(1, HIGH, 3, 2), "crossed"),
-    (quote(1, HIGH, 1, None), "missing side"),
+    (quote(1, HIGH, 0, 1), "zero bid with positive ask"), (quote(1, HIGH, 3, 2), "crossed"),
+    (quote(1, HIGH, 1, None), "missing ask"),
     (quote(1, HIGH, size=0), "insufficient size"),
     (quote(1, HIGH, size=None), "unconfirmed size"),
 ])

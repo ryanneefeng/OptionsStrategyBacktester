@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import Enum
 from types import MappingProxyType
 from typing import Literal, Mapping
 
@@ -84,6 +85,21 @@ class ShareLot:
         return self.valuation_date or self.expiry
 
 
+class QuoteCondition(str, Enum):
+    """One observation category, independent of order size or portfolio policy."""
+
+    TWO_SIDED = "positive two-sided quote"
+    ZERO_BID = "zero bid with positive ask"
+    MISSING_SIDES = "missing bid and ask"
+    MISSING_BID = "missing bid"
+    NEGATIVE_BID = "negative bid"
+    MISSING_ASK = "missing ask"
+    NONPOSITIVE_ASK = "nonpositive ask"
+    CROSSED = "crossed quote"
+    STALE = "stale quote"
+    PAST_TRADING = "past last trading day"
+
+
 @dataclass(frozen=True)
 class Quote:
     contract: Contract
@@ -103,16 +119,32 @@ class Quote:
             if size is not None and (type(size) is not int or size < 0):
                 raise ValueError("Invalid displayed quantity")
 
-    def problem(self, day: date) -> str | None:
+    def condition(self, day: date) -> QuoteCondition:
+        """Check timing first. Only a current, literal zero can be indicative."""
         if self.observed != day:
-            return "stale quote"
-        if self.bid is None or self.ask is None:
-            return "missing side"
-        if self.bid <= 0 or self.ask < self.bid:
-            return "nonpositive or crossed quote"
+            return QuoteCondition.STALE
         if day > (self.contract.last_trading_day or self.contract.reference_day):
-            return "past last trading day"
-        return None
+            return QuoteCondition.PAST_TRADING
+        if self.bid is None and self.ask is None:
+            return QuoteCondition.MISSING_SIDES
+        if self.bid is None:
+            return QuoteCondition.MISSING_BID
+        if self.ask is None:
+            return QuoteCondition.MISSING_ASK
+        if self.bid < 0:
+            return QuoteCondition.NEGATIVE_BID
+        if self.ask <= 0:
+            return QuoteCondition.NONPOSITIVE_ASK
+        if self.bid == 0:
+            return QuoteCondition.ZERO_BID
+        if self.bid > self.ask:
+            return QuoteCondition.CROSSED
+        return QuoteCondition.TWO_SIDED
+
+    def problem(self, day: date) -> str | None:
+        """Strict base execution gate. Size, costs and other checks still apply."""
+        condition = self.condition(day)
+        return None if condition is QuoteCondition.TWO_SIDED else condition.value
 
 
 @dataclass(frozen=True)
@@ -123,6 +155,7 @@ class Session:
     settlements: Mapping[int, Decimal] = field(default_factory=dict)
     exercise_notices: tuple[int, ...] = ()
     underlying_close: Decimal | None = None
+    excluded_quotes: Mapping[int, str] = field(default_factory=dict)
     chain: Mapping[int, Quote] = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -136,6 +169,8 @@ class Session:
         chain = {q.contract.option_id: q for q in quotes}
         if len(chain) != len(quotes):
             raise ValueError("Duplicate option ID in session")
+        if chain.keys() & self.excluded_quotes.keys():
+            raise ValueError("Conflicting included and excluded quotes")
         if any(q.observed > self.day for q in quotes):
             raise ValueError("Future quote in session")
         levels = {key: number(value) for key, value in self.settlements.items()}
@@ -143,6 +178,7 @@ class Session:
             raise ValueError("Negative settlement level")
         object.__setattr__(self, "quotes", quotes)
         object.__setattr__(self, "chain", MappingProxyType(chain))
+        object.__setattr__(self, "excluded_quotes", MappingProxyType(dict(self.excluded_quotes)))
         object.__setattr__(self, "settlements", MappingProxyType(levels))
         object.__setattr__(self, "exercise_notices", tuple(self.exercise_notices))
 

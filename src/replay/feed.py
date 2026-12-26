@@ -46,25 +46,29 @@ def _rows(db, dataset: Path, period, settings):
 
 def _chain(rows, settings):
     quotes, vendor, excluded = [], {}, Counter()
+    filtered = {}
     for row in rows:
         if not row["standard_contract"]:
-            excluded["nonstandard"] += 1
+            reason = "nonstandard"
         elif row["exercise_style"] != "A" or row["am_settlement"] != settings.pm_code:
-            excluded["incompatible exercise or timing"] += 1
+            reason = "incompatible exercise or timing"
         elif any(x is not None and not isfinite(x) for x in (row["best_bid"], row["best_offer"])):
-            excluded["nonfinite side"] += 1
+            reason = "nonfinite side"
         else:
             try:
                 obs = from_phase1(row, pm_code=settings.pm_code)
             except UnsupportedExpiry as exc:
-                excluded[str(exc)] += 1
+                reason = str(exc)
+            else:
+                quotes.append(obs.quote)
+                vendor[row["optionid"]] = obs.vendor_iv
+                problem = obs.quote.problem(row["date"])
+                if problem:
+                    excluded[problem] += 1
                 continue
-            quotes.append(obs.quote)
-            vendor[row["optionid"]] = obs.vendor_iv
-            problem = obs.quote.problem(row["date"])
-            if problem:
-                excluded[problem] += 1
-    return tuple(quotes), vendor, dict(excluded)
+        excluded[reason] += 1
+        filtered[row["optionid"]] = reason
+    return tuple(quotes), vendor, dict(excluded), filtered
 
 
 def frames(dataset, period, settings, schedule, scratch):
@@ -87,9 +91,9 @@ def frames(dataset, period, settings, schedule, scratch):
             if current and current[0] < day:
                 raise ValueError("Unexpected option session")
             matched = current is not None and current[0] == day
-            quotes, vendor, reasons = _chain(current[1] if matched else (), settings)
-            yield Frame(Session(day, quotes, underlying_close=spot.get(day)), features[day],
-                        vendor, reasons)
+            quotes, vendor, reasons, filtered = _chain(current[1] if matched else (), settings)
+            session = Session(day, quotes, underlying_close=spot.get(day), excluded_quotes=filtered)
+            yield Frame(session, features[day], vendor, reasons)
             if matched:
                 current = next(grouped, None)
         if current is not None:

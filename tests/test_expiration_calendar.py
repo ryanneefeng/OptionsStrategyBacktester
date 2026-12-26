@@ -81,8 +81,9 @@ def test_no_general_weekend_or_holiday_roll(expiry, reason):
     record = row(START, expiry)
     with pytest.raises(UnsupportedExpiry, match=reason):
         from_phase1(record, pm_code="pm")
-    quotes, _, exclusions = _chain([record], CFG)
+    quotes, _, exclusions, filtered = _chain([record], CFG)
     assert not quotes and reason in next(iter(exclusions))
+    assert reason in filtered[record["optionid"]]
 
 
 def test_closed_session_never_supplies_a_quote_or_an_execution_date():

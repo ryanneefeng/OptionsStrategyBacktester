@@ -186,9 +186,39 @@ def test_exported_missing_mark_and_strategy_limitations(tmp_path, sample):
     rows = read(root / "development/long_straddle/daily.jsonl")
     assert len(rows) == complete["sessions"]
     assert results["long_straddle"]["missing_equity"] == 1
+    audit = results["long_straddle"]["valuation_audit"]
+    assert audit["missing_marks_by_side"]["long"] == {"missing contract observation": 2}
+    assert audit["zero_bid_only_days"] == 0
     assert rows[65]["equity"] is rows[65]["unrealized"] is None
     assert rows[65]["issues"] and not rows[65]["marks"]
     assert rows[64]["equity"] is not None and rows[66]["equity"] is not None
+
+
+def test_zero_bid_and_filtered_row_have_distinct_exported_diagnostics(tmp_path, sample):
+    dataset, cfg = sample
+    cfg["periods"] = [dict(cfg["periods"][0], end=cfg["periods"][1]["end"])]
+    path = dataset / "options/2024.parquet"
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE chain AS SELECT * FROM read_parquet(?)", [str(path)])
+        db.execute("""UPDATE chain SET usable_quote = false,
+                   best_bid = CASE WHEN optionid = 1 THEN 0 ELSE 'NaN'::DOUBLE END
+                   WHERE date = (SELECT max(date) FROM chain) AND optionid IN (1, 2)""")
+        db.execute("COPY chain TO ? (FORMAT PARQUET)", [str(path)])
+    root = tmp_path / "audit"
+    run(dataset, root, cfg, "development")
+    stage = root / "development"
+    session = read(stage / "sessions.jsonl")[65]
+    assert session["exclusions"]["zero bid with positive ask"] == 1
+    assert session["exclusions"]["nonfinite side"] == 1
+    row = read(stage / "long_straddle/daily.jsonl")[65]
+    assert row["mark_issues"] == {"1": "zero bid with positive ask", "2": "nonfinite side"}
+    assert not row["marks"] and row["equity"] is row["unrealized"] is None
+    summary = read(stage / "complete.json")[0]["strategies"]["long_straddle"]
+    assert summary["missing_equity"] == 1
+    audit = summary["valuation_audit"]
+    assert audit["zero_bid_only_days"] == 0
+    assert audit["missing_marks_by_side"]["long"] == {
+        "zero bid with positive ask": 1, "nonfinite side": 1}
 
 
 def test_frozen_settings_and_boundaries_across_both_transitions(tmp_path, sample):

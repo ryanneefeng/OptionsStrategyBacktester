@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_HALF_EVEN
 from types import MappingProxyType
 from typing import Mapping
 
-from .market import Contract, Session, ShareLot, check_day, number
+from .market import Contract, QuoteCondition, Session, ShareLot, check_day, number
 
 ZERO = Decimal(0)
 
@@ -99,6 +99,25 @@ class Statement:
     free_cash: Decimal
     breach: bool | None
     issues: tuple[str, ...]
+    mark_issues: Mapping[int, str]
+
+
+def _option_mark(position: Position, session: Session,
+                 blocked: Mapping[int, str]) -> tuple[Decimal | None, str | None]:
+    """Strict portfolio policy, independent of order eligibility and liquidity."""
+    key = position.contract.option_id
+    quote = session.chain.get(key)
+    if quote and quote.contract != position.contract:
+        raise ValueError(f"{key}: changed valuation terms")
+    if key in blocked:
+        return None, blocked[key]
+    if quote is None:
+        return None, session.excluded_quotes.get(key, "missing contract observation")
+    condition = quote.condition(session.day)
+    # A zero bid with positive ask is an indicative candidate only. No imputation.
+    if condition is not QuoteCondition.TWO_SIDED:
+        return None, condition.value
+    return (quote.bid if position.quantity > 0 else quote.ask), None
 
 
 @dataclass(frozen=True)
@@ -156,7 +175,7 @@ class Portfolio:
 
     def statement(self, session: Session, policy: Margin,
                   blocked: Mapping[int, str]) -> Statement:
-        marks, issues = {}, []
+        marks, mark_issues = {}, {}
         value = collateral = long_cost = ZERO
         for key, position in self.positions.items():
             collateral += policy.collateral(position)
@@ -164,22 +183,19 @@ class Portfolio:
                 long_cost += position.basis
             if isinstance(position.contract, ShareLot):
                 if key in blocked or session.underlying_close is None:
-                    issues.append(blocked.get(key, "missing stock mark"))
+                    mark_issues[key] = blocked.get(key, "missing stock mark")
                 else:
                     marks[key] = session.underlying_close
                     value += session.underlying_close * position.quantity
                 continue
-            quote = session.chain.get(key)
-            if quote and quote.contract != position.contract:
-                raise ValueError(f"{key}: changed valuation terms")
-            reason = blocked.get(key) or (quote.problem(session.day) if quote else "missing quote")
+            mark, reason = _option_mark(position, session, blocked)
             if reason:
-                issues.append(f"{key}: {reason}")
+                mark_issues[key] = reason
                 continue
-            mark = quote.bid if position.quantity > 0 else quote.ask
             marks[key] = mark
             value += mark * position.quantity * position.contract.multiplier
 
+        issues = [f"{key}: {reason}" if key else reason for key, reason in mark_issues.items()]
         equity = unrealized = None
         if not issues:
             equity = self.cash + value
@@ -196,4 +212,4 @@ class Portfolio:
             issues.append("margin breach")
         return Statement(session.day, self.positions, MappingProxyType(marks), self.cash,
                          self.realized, unrealized, equity, collateral, used, free,
-                         breach, tuple(issues))
+                         breach, tuple(issues), MappingProxyType(mark_issues))

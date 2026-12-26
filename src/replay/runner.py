@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import platform
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from datetime import date
@@ -13,6 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from src.engine.market import QuoteCondition
 from src.ivydb.asof import zero_rate
 
 from .config import STAGES, parse_config
@@ -48,7 +50,7 @@ def _manifest(settings, periods, dataset):
         for module in sorted((ROOT / "src" / package).glob("*.py")):
             code.update(module.name.encode())
             code.update(module.read_bytes())
-    return dict(schema=2, settings=settings, periods=periods, code_sha256=code.hexdigest(),
+    return dict(schema=3, settings=settings, periods=periods, code_sha256=code.hexdigest(),
                 snapshot_manifest_sha256=hashlib.sha256((dataset / "manifest.json").read_bytes()).hexdigest(),
                 python=platform.python_version(),
                 packages={p: version(p) for p in ("duckdb", "exchange-calendars", "numpy", "pandas")},
@@ -57,6 +59,7 @@ def _manifest(settings, periods, dataset):
                              "no early exercise or assignment", "PM reference close cash proxy",
                              "contractual DTE selection, XNYS reference close for pricing and settlement",
                              "proxy proceeds available only after reference close execution",
+                             "strict two-sided option marks, long bid and short ask, no indicative marks",
                              "no overlap", "fresh capital and indicators each period"])
 
 
@@ -72,6 +75,24 @@ def _record_feed(source, stream, counts):
         counts["missing_closes"] += int(row["missing_close"])
         counts["usable_quotes"] += sum(q.problem(session.day) is None for q in session.quotes)
         yield frame
+
+
+def _valuation_audit(daily):
+    """Count missing position marks separately from portfolio days."""
+    counts = {side: Counter() for side in ("long", "short", "stock")}
+    zero_only = short_only = 0
+    for state in daily:
+        if not state.mark_issues:
+            continue
+        for key, reason in state.mark_issues.items():
+            side = "long" if state.positions[key].quantity > 0 else "short"
+            counts[side if key else "stock"][reason] += 1
+        if all(reason == QuoteCondition.ZERO_BID.value for reason in state.mark_issues.values()):
+            zero_only += 1
+            if all(state.positions[key].quantity < 0 for key in state.mark_issues):
+                short_only += 1
+    return dict(missing_marks_by_side=counts, zero_bid_only_days=zero_only,
+                short_zero_bid_only_days=short_only)
 
 
 def _save(directory, outcome, settings):
@@ -91,6 +112,7 @@ def _save(directory, outcome, settings):
                 transactions=len(result.transactions),
                 rejected=sum(d.reason is not None for d in result.decisions),
                 missing_equity=sum(s.equity is None for s in result.daily),
+                valuation_audit=_valuation_audit(result.daily),
                 assumed_fills=sum(f.assumed_size for f in result.transactions),
                 open_at_end=bool(result.daily[-1].positions))
 

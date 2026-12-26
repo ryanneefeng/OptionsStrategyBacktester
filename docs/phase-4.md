@@ -5,8 +5,9 @@ are invalid for comparative performance analysis.** Requiring a session on
 the legal expiration date excluded valid Saturday listings. This could leave
 no eligible tenor, change which contract won, or produce zero transactions.
 Regenerate in fresh directories with the corrected engine before comparing
-any strategies or stages. Keep old runs separate. The schema 2 manifest
-records the date conventions and changes the frozen experiment digest.
+any strategies or stages. Keep old runs separate. Schema 2 introduced
+explicit date conventions. Schema 3 adds valuation diagnostics and records
+the unchanged strict marking policy. Each change alters the experiment digest.
 The correction was tested only on generated inputs.
 
 ## Audit at 2ae077b
@@ -140,6 +141,87 @@ runs all names in the table. For a subset add e.g.
   stock prices prevent a paired execution or make a held mark unknown.
   This is a price-only proxy. Disabling it marks both strategies unsupported
   and prevents opening uncovered substitutes. No other strategy buys stock.
+
+### Valuation audit
+
+Selection and execution previously shared `Quote.problem` with portfolio
+marking. A zero bid, a negative bid and a crossed market all produced
+`nonpositive or crossed quote`. Even a short marked on the ask lost its
+mark if the bid was zero. One missing leg makes the whole portfolio's
+equity and unrealized PnL unknown. This mechanism affects both longs and
+shorts. The old message alone cannot establish which cause predominated.
+
+The engine now classifies the current observation once per check.
+Execution and portfolio marking apply separate rules to that classification.
+**No valuation or execution threshold changed.** Current positive locked
+quotes qualify for the base price check. Orders still require all existing
+execution checks. A strict mark needs no displayed size and uses the current
+bid for a long or ask for a short. A missing strict mark still blocks new
+exposure during the projected portfolio check in `Engine._attempt`.
+
+| Observation | Execution price check | Strict portfolio mark |
+| --- | --- | --- |
+| Current positive bid at or below ask | Pass | Long bid, short ask |
+| Literal zero bid with positive ask | Reject | Unknown, flagged for indicative review |
+| Missing bid, negative bid, missing ask, both missing or nonpositive ask | Reject | Unknown, distinct reason |
+| Positive bid above positive ask | Reject | Unknown, crossed quote |
+| Stale, past trading cutoff, filtered row or absent contract | Reject | Unknown, distinct reason |
+
+An unresolved settlement or assignment takes priority over a quote issue.
+For a retained quote, check timing first, then missing sides, negative bid,
+nonpositive ask, zero bid and crossing in that order. A null bid is never
+converted to zero. A nonfinite side is filtered before building a quote.
+`missing contract observation` means the current replay slice supplied
+neither a quote nor an exclusion for that ID. It says nothing about records
+outside that slice. No prior mark, theoretical price or future price repairs
+a gap. Cash, realized PnL and collateral remain reportable.
+
+#### Reading the audit
+
+- `sessions.jsonl` counts exclusions across the feed, including unheld
+  contracts. `daily.jsonl` gives `mark_issues` by held ID, with key 0 for
+  stock. Join to that day's positions for signed quantities and terms.
+- Each strategy in `complete.json` retains `missing_equity` as a count of
+  days. Its `valuation_audit.missing_marks_by_side` counts one missing mark
+  per ID per day under `long`, `short` or `stock`, regardless of lot count.
+  Two missing legs on one day count twice here and once in `missing_equity`.
+- `zero_bid_only_days` counts days when **every** missing mark had a zero
+  bid and positive ask. `short_zero_bid_only_days` is the subset where all
+  affected legs were short. A simultaneous absent contract, missing stock
+  price or blocked settlement rules out both counts. These are potential
+  coverage gains, with no guarantee the observations are reliable.
+
+#### Proposed sensitivity analysis, pending review
+
+Keep strict equity as the official series. First verify the source's zero
+encoding, timing and contract identity. A literal zero alone cannot prove
+a genuine market. Only consider a current, unblocked, verified zero bid
+with a finite positive ask A. Keep other strict marks unchanged and leave
+any series with another missing input unknown.
+
+For a separate indicative comparison, the arithmetic midpoint would be A/2.
+This assumes a zero endpoint and can overstate a long's exit proceeds or
+understate a short's buyback cost. For a conservative comparison, use no
+sale proceeds on the affected long and the full ask on the affected short.
+For signed quantity q and multiplier m, the two scenario endpoints are
+0 and q × m × A. Take the smaller for the conservative contribution.
+These are hypothetical bounds within the assumed price interval. Actual
+liquidation may be impossible or cost more after size, fees and slippage.
+Zero proceeds would be a labeled stress assumption only for a verified
+zero bid. A missing price would always remain unknown.
+
+For example, one short contract with multiplier 100, bid USD 0 and ask
+USD 0.10 has unknown strict value. The indicative liability would be USD 5
+and the ask-based liability USD 10. For the long, the corresponding asset
+values would be USD 5 and USD 0. The
+[LS Opportunity Fund's November 2022 filing](https://www.sec.gov/Archives/edgar/data/1437249/000158064223000619/vat_ncsrs.htm)
+describes midpoint pricing and an ask-based fallback for written options
+when no bid is reported. That policy does not establish how this feed
+encodes a zero or establish executable liquidity.
+
+Neither hypothetical series is calculated by the engine. Any future
+comparison should remain separate from official PnL, performance, signals,
+margin checks, order eligibility, available cash and settlement.
 
 ### Historical expiration calendar
 
@@ -379,7 +461,10 @@ $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("options-pytest-" + [gui
 python -m pytest -q -rs tests --basetemp "$scratch"
 ```
 
-**305 passed, one licensed test skipped.** The 24 calendar regressions
+**330 passed, one licensed test skipped.** The 25 valuation audit cases
+cover execution equivalence, signed marks, invalid or absent observations,
+independent position and day counts, filtered rows, projected capital
+checks and settlement priority. The 24 calendar regressions
 cover normal, holiday and grandfathered Saturdays,
 weekday expirations, rejected terms, pricing horizons, the tenor tolerance
 edge, missing and future prices, funded shares, spreads and cash timing.
