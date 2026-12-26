@@ -1,0 +1,27 @@
+{
+  "american_convention": "expiry_close_cash_no_early",
+  "assume_unknown_size": true,
+  "stock_close_proxy": true,
+  "initial_cash": "150000",
+  "lots": 1,
+  "near_days": 30,
+  "far_days": 60,
+  "tolerance_days": 7,
+  "strike_tolerance": "0.02",
+  "hold_sessions": null,
+  "commission": "5.00",
+  "slippage": "0",
+  "short_fraction": "1",
+  "cash_reserve": "0",
+  "max_capital": null,
+  "min_bid": "0",
+  "max_spread": null,
+  "diagnostic_yield": null,
+  "periods": [
+    {
+      "stage": "development",
+      "start": "2005-01-10",
+      "end": "2005-04-29"
+    }
+  ]
+}

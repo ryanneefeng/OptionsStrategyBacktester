@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .account import Fill, Position, Rejected, ZERO
-from .market import Contract, Order, Quote, Session, number
+from .market import Contract, Order, Quote, Session, ShareLot, number
 
 
 @dataclass(frozen=True)
@@ -16,9 +16,11 @@ class Execution:
     physical_cash_proxy: bool = False
     # Optional deterministic venue model may refuse an otherwise eligible basket.
     accept: Callable[[Order, tuple[Quote, ...]], bool] | None = None
+    stock_close_proxy: bool = False
 
     def __post_init__(self):
-        if type(self.assume_unknown_size) is not bool or type(self.physical_cash_proxy) is not bool:
+        if any(type(flag) is not bool for flag in (self.assume_unknown_size,
+                                                   self.physical_cash_proxy, self.stock_close_proxy)):
             raise ValueError("Execution assumptions must be explicit booleans")
         for name in ("commission", "slippage"):
             value = number(getattr(self, name))
@@ -60,6 +62,14 @@ class Execution:
             fills.append(Fill(session.day, contract, leg.quantity, leg.effect,
                               price, self.commission * abs(leg.quantity),
                               assumed_size=size is None))
+        if order.shares:
+            if not self.stock_close_proxy or session.underlying_close is None:
+                raise Rejected("stock close proxy unavailable")
+            expiries = {fill.contract.expiry for fill in fills}
+            if len(expiries) != 1:
+                raise Rejected("stock basket requires one liquidation date")
+            fills.append(Fill(session.day, ShareLot(expiries.pop()), order.shares,
+                              order.legs[0].effect, session.underlying_close, assumed_size=True))
         if self.accept is not None:
             quotes = tuple(session.chain[leg.option_id] for leg in order.legs)
             if not self.accept(order, quotes):
@@ -68,6 +78,11 @@ class Execution:
 
     def settle(self, position: Position, session: Session) -> Fill:
         contract = position.contract
+        if isinstance(contract, ShareLot):
+            if not self.stock_close_proxy or session.underlying_close is None:
+                raise Rejected("missing stock liquidation price")
+            return Fill(session.day, contract, -position.quantity, "sell_shares",
+                        session.underlying_close, assumed_size=True)
         self.check_contract(contract)
         if session.day != contract.expiry:
             raise Rejected("missing expiry session")

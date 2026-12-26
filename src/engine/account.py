@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_HALF_EVEN
 from types import MappingProxyType
 from typing import Mapping
 
-from .market import Contract, Session, check_day, number
+from .market import Contract, Session, ShareLot, check_day, number
 
 ZERO = Decimal(0)
 
@@ -18,7 +18,7 @@ class Rejected(ValueError):
 @dataclass(frozen=True)
 class Fill:
     day: date
-    contract: Contract
+    contract: Contract | ShareLot
     quantity: int
     action: str
     price: Decimal
@@ -36,6 +36,9 @@ class Fill:
         if self.action in ("open", "close"):
             if self.price == 0 or self.day >= self.contract.expiry:
                 raise ValueError("Invalid trade price or date")
+        elif isinstance(self.contract, ShareLot):
+            if self.action != "sell_shares" or self.day != self.contract.expiry:
+                raise ValueError("Invalid share liquidation")
         elif self.action not in ("cash_settle", "expire", "exercise_proxy", "assignment_proxy"):
             raise ValueError("Unknown transaction action")
         elif self.day != self.contract.expiry:
@@ -48,7 +51,7 @@ class Fill:
 
 @dataclass(frozen=True)
 class Position:
-    contract: Contract
+    contract: Contract | ShareLot
     quantity: int
     basis: Decimal  # signed total cost, including opening fees
 
@@ -71,6 +74,8 @@ class Margin:
 
     def collateral(self, position: Position) -> Decimal:
         contract = position.contract
+        if isinstance(contract, ShareLot):
+            return ZERO  # long shares are paid for in cash
         return (max(-position.quantity, 0) * contract.multiplier
                 * contract.strike * self.short_fraction)
 
@@ -121,6 +126,8 @@ class Portfolio:
             if old.contract != fill.contract:
                 raise Rejected(f"{key}: changed contract terms")
             quantity = old.quantity + fill.quantity
+            if isinstance(fill.contract, ShareLot) and quantity < 0:
+                raise Rejected("short stock unsupported")
             if fill.action == "open":
                 if old.quantity * fill.quantity < 0:
                     raise Rejected(f"{key}: open would offset existing position")
@@ -150,6 +157,13 @@ class Portfolio:
             collateral += policy.collateral(position)
             if position.quantity > 0:
                 long_cost += position.basis
+            if isinstance(position.contract, ShareLot):
+                if key in blocked or session.underlying_close is None:
+                    issues.append(blocked.get(key, "missing stock mark"))
+                else:
+                    marks[key] = session.underlying_close
+                    value += session.underlying_close * position.quantity
+                continue
             quote = session.chain.get(key)
             if quote and quote.contract != position.contract:
                 raise ValueError(f"{key}: changed valuation terms")

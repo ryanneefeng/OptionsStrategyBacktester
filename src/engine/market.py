@@ -51,6 +51,17 @@ class Contract:
 
 
 @dataclass(frozen=True)
+class ShareLot:
+    """Funded underlying, liquidated at the companion options' expiry.
+
+    Portfolio key zero is reserved for shares and never indexes a listed quote.
+    """
+    expiry: date
+    option_id: int = field(default=0, init=False)
+    multiplier: int = field(default=1, init=False)
+
+
+@dataclass(frozen=True)
 class Quote:
     contract: Contract
     observed: date
@@ -146,8 +157,12 @@ class Leg:
 @dataclass(frozen=True)
 class Order:
     legs: tuple[Leg, ...]
+    shares: int = 0
 
     def __post_init__(self):
         object.__setattr__(self, "legs", tuple(self.legs))
         if not self.legs or len({leg.option_id for leg in self.legs}) != len(self.legs):
             raise ValueError("Order requires distinct contract legs")
+        if type(self.shares) is not int or (self.shares and
+                any(leg.effect != ("open" if self.shares > 0 else "close") for leg in self.legs)):
+            raise ValueError("Shares must open long or close with the entire option basket")

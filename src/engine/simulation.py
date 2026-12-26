@@ -115,72 +115,92 @@ class Engine:
         return projected, fills
 
     def run(self, observations: Iterable[Session], signal: Signal) -> Result:
-        portfolio = Portfolio.funded(self.initial_cash)
-        daily, decisions, transactions = [], [], []
-        pending: list[Order] = []
-        # Retain terms for referenced contracts only, never full historical chains.
-        referenced: dict[int, Contract] = {}
-        blocked: dict[int, str] = {}
-        previous = None
+        replay = Replay(self)
         for session in observations:
-            if previous is not None and session.day <= previous:
-                raise ValueError("Sessions must be strictly increasing")
-            for key, quote in session.chain.items():
-                if key in referenced and quote.contract != referenced[key]:
-                    raise ValueError(f"{key}: contract terms changed")
-            for key in session.settlements:
-                contract = referenced.get(key) or (
-                    session.chain[key].contract if key in session.chain else None)
-                if contract is None or contract.expiry != session.day:
-                    raise ValueError(f"{key}: unexpected settlement date or ID")
+            replay.advance(session, signal)
+        return replay.finish()
 
-            # A notice or missing final level cannot be fixed using a later price.
-            for key in session.exercise_notices:
-                if key not in portfolio.positions:
-                    raise ValueError(f"{key}: exercise notice without holding")
-                blocked[key] = "unsupported exercise or assignment notice"
-            # Each prior-close basket gets one attempt at this close, in submission order.
-            # Do not use final levels or release collateral before the closing auction.
-            due = [p for p in portfolio.positions.values()
-                   if p.contract.expiry <= session.day and p.contract.option_id not in blocked]
-            consumed = {}
-            for order in pending:
-                try:
-                    if due and any(leg.effect == "open" for leg in order.legs):
-                        raise Rejected("opening rejected at portfolio expiry cutoff")
-                    portfolio, fills = self._attempt(portfolio, session, order, blocked, consumed)
-                except Rejected as exc:
-                    decisions.append(Decision(order, previous, session.day, str(exc)))
-                else:
-                    decisions.append(Decision(order, previous, session.day, fills=fills))
-                    transactions.extend(fills)
 
-            for position in due:
-                try:
-                    expiry = self.execution.settle(position, session)
-                except Rejected as exc:
-                    blocked[position.contract.option_id] = str(exc)
-                else:
-                    portfolio = portfolio.apply((expiry,))
-                    transactions.append(expiry)
+class Replay:
+    """One independent portfolio, advanced one session at a time across a shared feed."""
 
-            state = portfolio.statement(session, self.margin, blocked)
-            daily.append(state)
-            pending = []
-            for order in signal(session, state):
-                for leg in order.legs:
-                    quote = session.chain.get(leg.option_id)
-                    if quote is None or quote.observed != session.day:
-                        decisions.append(Decision(order, session.day, None,
-                                                  f"{leg.option_id}: no current listing"))
-                        break
-                    referenced[leg.option_id] = quote.contract
-                else:
-                    pending.append(order)
-            previous = session.day
+    def __init__(self, engine: Engine):
+        self.engine = engine
+        self.portfolio = Portfolio.funded(engine.initial_cash)
+        self.daily: list[Statement] = []
+        self.decisions: list[Decision] = []
+        self.transactions: list[Fill] = []
+        self.pending: list[Order] = []
+        self.referenced: dict[int, Contract] = {}
+        self.blocked: dict[int, str] = {}
 
-        for order in pending:
-            decisions.append(Decision(order, previous, None, "end of stream"))
-        result = Result(portfolio.initial, tuple(daily), tuple(decisions), tuple(transactions))
+    def advance(self, session: Session, signal: Signal) -> Statement:
+        previous = self.daily[-1].day if self.daily else None
+        portfolio = self.portfolio
+        decisions, transactions = self.decisions, self.transactions
+        referenced, blocked = self.referenced, self.blocked
+        if previous is not None and session.day <= previous:
+            raise ValueError("Sessions must be strictly increasing")
+        for key, quote in session.chain.items():
+            if key in referenced and quote.contract != referenced[key]:
+                raise ValueError(f"{key}: contract terms changed")
+        for key in session.settlements:
+            contract = referenced.get(key) or (
+                session.chain[key].contract if key in session.chain else None)
+            if contract is None or contract.expiry != session.day:
+                raise ValueError(f"{key}: unexpected settlement date or ID")
+
+        # A notice or missing final level cannot be fixed using a later price.
+        for key in session.exercise_notices:
+            if key not in portfolio.positions:
+                raise ValueError(f"{key}: exercise notice without holding")
+            blocked[key] = "unsupported exercise or assignment notice"
+        # Each prior-close basket gets one attempt at this close, in submission order.
+        # Do not use final levels or release collateral before the closing auction.
+        due = [p for p in portfolio.positions.values()
+               if p.contract.expiry <= session.day and p.contract.option_id not in blocked]
+        consumed = {}
+        for order in self.pending:
+            try:
+                if due and any(leg.effect == "open" for leg in order.legs):
+                    raise Rejected("opening rejected at portfolio expiry cutoff")
+                portfolio, fills = self.engine._attempt(portfolio, session, order, blocked, consumed)
+            except Rejected as exc:
+                decisions.append(Decision(order, previous, session.day, str(exc)))
+            else:
+                decisions.append(Decision(order, previous, session.day, fills=fills))
+                transactions.extend(fills)
+
+        for position in due:
+            try:
+                expiry = self.engine.execution.settle(position, session)
+            except Rejected as exc:
+                blocked[position.contract.option_id] = str(exc)
+            else:
+                portfolio = portfolio.apply((expiry,))
+                transactions.append(expiry)
+
+        state = portfolio.statement(session, self.engine.margin, blocked)
+        self.daily.append(state)
+        self.pending = []
+        for order in signal(session, state):
+            for leg in order.legs:
+                quote = session.chain.get(leg.option_id)
+                if quote is None or quote.observed != session.day:
+                    decisions.append(Decision(order, session.day, None,
+                                              f"{leg.option_id}: no current listing"))
+                    break
+                referenced[leg.option_id] = quote.contract
+            else:
+                self.pending.append(order)
+        self.portfolio = portfolio
+        return state
+
+    def finish(self) -> Result:
+        decisions = list(self.decisions)
+        for order in self.pending:
+            decisions.append(Decision(order, self.daily[-1].day, None, "end of stream"))
+        result = Result(self.portfolio.initial, tuple(self.daily), tuple(decisions),
+                        tuple(self.transactions))
         result.reconcile()
         return result

@@ -33,6 +33,16 @@ CRR prices, implied volatility diagnostics and trailing volatility estimates.
 The continuous-yield models still need discrete dividend support and validation
 before historical American-style SPY valuations can be relied on.
 
+## V2 historical strategy replay
+
+[Phase 4](docs/phase-4.md) maps all 12 V1 strategies to independent SPY
+portfolios with next-session execution, explicit assignment and stock
+conventions, and chronological development, validation and holdout runs.
+The [smoke configuration](configs/phase-4-smoke.json) and
+[full configuration](configs/phase-4.json) enable assumed quote-only fills.
+Only synthetic cases have been tested. Run licensed experiments separately
+in an authorized environment with external input and output directories.
+
 ## Legacy V1 baseline
 
 V1 tests 12 options strategies across put, call, combined and implied-volatility
@@ -56,6 +66,7 @@ metrics, and saves an equity curve + drawdown chart to `results/<category>/`.
 ## Project structure
 ```
 OptionsStrategyBacktester/
+├── configs/
 ├── data/                (local only)
 ├── docs/
 ├── notebooks/
@@ -70,6 +81,7 @@ OptionsStrategyBacktester/
 │   ├── engine/
 │   ├── ivydb/
 │   ├── pricing/
+│   ├── replay/
 │   ├── main.py
 │   ├── core/
 │   │   ├── data_pipeline.py
@@ -90,6 +102,8 @@ OptionsStrategyBacktester/
 │   ├── test_ivydb.py
 │   ├── test_metrics.py
 │   ├── test_pricing.py
+│   ├── test_replay.py
+│   ├── test_replay_runner.py
 │   └── test_signals.py
 ├── requirements.txt
 ├── requirements-ivydb.txt
