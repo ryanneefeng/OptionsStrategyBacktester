@@ -1,0 +1,14 @@
+{
+  "stage": "development",
+  "policy": "conservative_extended",
+  "paths": 10000,
+  "horizon": 252,
+  "seed": 42,
+  "length": 10,
+  "confidence": 0.95,
+  "alternate_lengths": [5, 21],
+  "alternate_horizons": [63],
+  "interval_reps": 2000,
+  "figures": true,
+  "synthetic": false
+}

@@ -8,6 +8,33 @@ venv/
 
 # Results
 .gitkeep
+/results/
+/outputs/
+/reports/
+/replays/
+/private/
+/OptionsResearch/
+**/experiment.json
+**/complete.json
+**/methodology.json
+**/metrics.json
+**/cost_variant.json
+**/policies.json
+**/audit.json
+**/trades.json
+**/initial.json
+**/simulation/
+**/matlab_figures/
+*.jsonl
+*.csv
+*.f64
+*.npy
+*.npz
+*.mat
+*.asv
+*.pdf
+*.png
+!/docs/synthetic/*.png
 
 # Editor
 .vscode/
@@ -23,3 +50,16 @@ venv/
 .env.*
 .pgpass
 pgpass.conf
+*.pem
+*.key
+*.pfx
+*.local.json
+.netrc
+_netrc
+.aws/
+credentials*.json
+secrets*.json
+*.dta
+*.sas7bdat
+*.xlsx
+*.zip
